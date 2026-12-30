@@ -1,5 +1,5 @@
 /*
- * myELTA 3.0 (TizenBrew site module for Samsung Tizen TVs)
+ * myELTA 3.0.1 (TizenBrew site module for Samsung Tizen TVs)
  * Unofficial personal viewer. Not made by or affiliated with ELTA.
  *
  * Injected into https://eltaott.tv/ on every page load. It hides ELTA's own
@@ -17,14 +17,15 @@
   'use strict';
   if (window.__eltaTv) { return; }
   try { if (window.self !== window.top) { return; } } catch (e) { return; } // top page only
-  window.__eltaTv = { version: '3.0.0' };
+  window.__eltaTv = { version: '3.0.1' };
 
   var K = {
     LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
     BACK: 10009, ESC: 27,
     PLAYPAUSE: 10252, PLAY: 415, PAUSE: 19, STOP: 413, FF: 417, RW: 412,
     CH_UP: 427, CH_DOWN: 428,
-    RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406
+    RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
+    IME_DONE: 65376, IME_CANCEL: 65385   // the TV keyboard's Done / Cancel
   };
   var HOME_PATH = '/channel/';
   var PLAY_PATH = /\/channel\/play\/\d+\/\d+/;
@@ -64,7 +65,8 @@
     guide: null,         // { rows:[...], featured:{...} }
     g: { zone: 'grid', tab: 0, row: 0, col: 0, top: 0 },
     r: { zone: 'rows', tab: 1, row: 0, cols: {}, league: 0 },
-    rep: null            // replays data
+    rep: null,           // replays data
+    signedIn: null       // true / false / null (not known yet)
   };
 
   /* ---------- helpers ---------- */
@@ -147,9 +149,11 @@
     xhr.timeout = 15000;
     xhr.onload = function () {
       var doc = null;
-      if (xhr.status >= 200 && xhr.status < 300) {
+      // Some TV web engines report status 0 for a good same-site answer; the text decides then.
+      if ((xhr.status >= 200 && xhr.status < 300) || (xhr.status === 0 && xhr.responseText)) {
         try { doc = new DOMParser().parseFromString(xhr.responseText, 'text/html'); } catch (e) { doc = null; }
       }
+      if (doc) { noteSignIn(doc); }
       done(doc);
     };
     xhr.onerror = xhr.ontimeout = function () { done(null); };
@@ -162,6 +166,20 @@
     return c && c.at && (now() - c.at) < maxAge ? c.data : null;
   }
   function keep(key, data) { store(key, { at: now(), data: data }); return data; }
+
+  // ELTA's header shows 登入 / 註冊 when signed out and a sign-out link when signed in.
+  // Returns true, false, or null when the page doesn't say.
+  function signedIn(doc) {
+    if (!doc || !doc.querySelector) { return null; }
+    if (doc.querySelector('a[href*="logout"]')) { return true; }
+    var as = toArray(doc.querySelectorAll('a[href*="/member/login"]'));
+    for (var i = 0; i < as.length; i++) { if (trim(as[i].textContent) === '登入') { return false; } }
+    return null;
+  }
+  function noteSignIn(doc) {
+    var s = signedIn(doc);
+    if (s !== null) { state.signedIn = s; }
+  }
 
   /* ---------- styles ---------- */
 
@@ -194,6 +212,9 @@
       '.etv-tab{font-size:28px;font-weight:500;color:#8a8a8a;margin-right:56px;padding:8px 0;border-bottom:5px solid transparent;}',
       '.etv-tab.etv-cur{color:#fff;font-weight:700;border-bottom-color:' + VOLT + ';}',
       '.etv-tab.etv-focus{color:#000;background:' + VOLT + ';border-radius:12px;padding:8px 18px;margin-left:-18px;margin-right:38px;border-bottom-color:transparent;}',
+      '.etv-signhint{margin-left:auto;font-size:22px;font-weight:700;color:' + VOLT + ';border:2px solid ' + VOLT + ';border-radius:18px;padding:4px 16px;}',
+      '.etv-signhint+.etv-date{margin-left:24px;}',
+      '.etv-why{font-size:20px;color:#5c5c5c;margin-top:16px;}',
       '.etv-date{margin-left:auto;font-size:26px;color:#8a8a8a;margin-right:20px;}',
       '.etv-clock{font-size:48px;}',
 
@@ -243,7 +264,8 @@
       '.etv-blk.etv-focus:before{display:none;}',
 
       // Footer hints
-      '.etv-foot{position:absolute;left:120px;right:120px;bottom:30px;font-size:24px;color:#8a8a8a;z-index:5;}',
+      '.etv-foot{position:absolute;left:0;right:0;bottom:0;padding:44px 120px 30px;font-size:24px;color:#8a8a8a;z-index:6;',
+      'background:linear-gradient(rgba(0,0,0,0),#000 45%);}',
       '.etv-foot span{margin-right:40px;}',
       '.etv-foot kbd{display:inline-block;font:700 20px sans-serif;color:#fff;background:#222;border-radius:20px;padding:6px 16px;margin-right:12px;}',
 
@@ -314,7 +336,8 @@
       '.etv-digits{position:absolute;top:50px;right:80px;font-size:96px;color:#000;background:' + VOLT + ';padding:0 30px;border-radius:16px;}',
 
       // Forms (sign in, team)
-      '.etv-form{position:absolute;left:50%;top:50%;width:820px;margin-left:-410px;margin-top:-300px;',
+      // Fixed from the top: the TV keyboard shrinks the window, so centring would push the panel over the tabs.
+      '.etv-form{position:absolute;left:50%;top:170px;width:820px;margin-left:-410px;',
       'background:#141414;border-radius:28px;padding:48px 56px;border:1.5px solid #343434;}',
       '.etv-form h1{font-size:44px;margin:0 0 8px;}',
       '.etv-form p{font-size:24px;color:#bebebe;margin:0 0 30px;}',
@@ -556,11 +579,18 @@
 
   var VIDEO_LINK = /\/(\d+)\/(\d+)\/?(?:[?#].*)?$/;
 
-  function linkByText(doc, re) {
+  // A link's words: its text, else its picture's alt text, else its title.
+  function linkText(a) {
+    var img = a.querySelector('img[alt]');
+    return trim(a.textContent) || (img && trim(img.getAttribute('alt'))) || trim(a.getAttribute('title'));
+  }
+
+  function linkBy(doc, textRe, hrefRe) {
     var as = toArray(doc.querySelectorAll('a[href]'));
     for (var i = 0; i < as.length; i++) {
       var h = as[i].getAttribute('href') || '';
-      if (re.test(trim(as[i].textContent)) && h.indexOf('javascript') !== 0 && h !== '#') { return h; }
+      if (h.indexOf('javascript') === 0 || h === '#') { continue; }
+      if ((textRe && textRe.test(linkText(as[i]))) || (hrefRe && hrefRe.test(samePath(h)))) { return samePath(h); }
     }
     return null;
   }
@@ -571,17 +601,28 @@
     return m ? m[1] : href;
   }
 
-  // The football video index: front page -> 足球VIP -> 賽事影音. The season slug changes,
-  // so it's found by the menu's own words, not a fixed address.
+  // ELTA's football video index, e.g. /activity_area_football2026/vod/football2026
+  var VOD_INDEX = /^\/activity_area_[^\/]+\/vod\/[^\/?#]+\/?$/;
+  // Last season's known address, used only if the menus can't be read.
+  var FALLBACK_VOD_INDEX = '/activity_area_football2026/vod/football2026';
+
+  // Finds the index: front page -> 足球VIP -> 賽事影音. The season slug changes, so it's
+  // found by the menus, not a fixed address. Calls back (url or null, step that failed).
   function findVodIndex(done) {
     var c = cached('vodIndex', 24 * 3600 * 1000);
-    if (c) { done(c); return; }
+    if (c) { done(c, null); return; }
+    var here = linkBy(document, /^賽事影音$/, VOD_INDEX);
+    if (here) { done(keep('vodIndex', here), null); return; }
     fetchDoc('/', function (doc) {
-      var vip = doc ? samePath(linkByText(doc, /足球\s*VIP/i)) : null;
-      if (!vip) { done(null); return; }
+      if (!doc) { done(null, 'home'); return; }
+      var direct = linkBy(doc, /^賽事影音$/, VOD_INDEX);
+      if (direct) { done(keep('vodIndex', direct), null); return; }
+      var vip = linkBy(doc, /足球\s*VIP/i, null) || linkBy(document, /足球\s*VIP/i, null);
+      if (!vip) { done(null, 'vip'); return; }
       fetchDoc(vip, function (doc2) {
-        var vod = doc2 ? samePath(linkByText(doc2, /^賽事影音$/)) : null;
-        done(vod ? keep('vodIndex', vod) : null);
+        if (!doc2) { done(null, 'vip-page'); return; }
+        var vod = linkBy(doc2, /賽事影音/, VOD_INDEX);
+        done(vod ? keep('vodIndex', vod) : null, vod ? null : 'menu');
       });
     });
   }
@@ -595,8 +636,7 @@
       if (onlySports && href.indexOf('/sports/play/') === -1) { continue; }
       var m = VIDEO_LINK.exec(href);
       if (!m || seen[m[2]]) { continue; }
-      var img = as[i].querySelector('img[alt]');
-      var title = trim(as[i].textContent) || (img && trim(img.getAttribute('alt'))) || trim(as[i].getAttribute('title'));
+      var title = linkText(as[i]);
       if (!title) { continue; }
       seen[m[2]] = true;
       out.push({ series: m[1], id: m[2], title: title, url: '/sports/play/1/' + m[1] + '/' + m[2] });
@@ -620,7 +660,7 @@
       if (SHORT[i][0].test(title)) {
         var s = SHORT[i][1];
         var who = /(德國|法國|歐洲|英格蘭|蘇格蘭)超級盃/.exec(title);
-        return who && s === '超級盃' ? who[1].slice(0, 1) + s : s;
+        return who && s === '超級盃' ? who[0] : s;
       }
     }
     return trim(title.replace(/^\d{4}(-\d{2})?\s*/, '')).slice(0, 8);
@@ -628,23 +668,43 @@
 
   function sameSeries(id) { return function (v) { return v.series === id; }; }
 
-  function sectionsFromDoc(doc) {
-    var out = [], seen = {};
-    var mores = toArray(doc.querySelectorAll('a[href]')).filter(function (a) { return trim(a.textContent) === '更多'; });
-    for (var i = 0; i < mores.length; i++) {
-      var head = mores[i].parentElement;
-      var title = trim(head.textContent.replace('更多', ''));
-      var url = samePath(mores[i].getAttribute('href'));
-      var sid = /(\d+)\/?$/.exec(url || '');
-      if (!title || !sid || seen[sid[1]]) { continue; }
-      seen[sid[1]] = true;
-      // The section's videos sit near its heading; climb until some show up, then keep only this series.
-      var box = head, vids = [];
-      for (var up = 0; up < 4 && box && !vids.length; up++) {
-        box = box.parentElement;
-        if (box) { vids = videosFrom(box).filter(sameSeries(sid[1])); }
+  // The heading of the block a video link sits in: the first child of an ancestor that
+  // doesn't hold the link itself (ELTA: <div>title <a>更多</a></div><div>videos</div>).
+  function headingNear(a) {
+    var node = a;
+    for (var up = 0; up < 6 && node; up++) {
+      node = node.parentElement;
+      var first = node && node.firstElementChild;
+      if (first && !first.contains(a)) {
+        var t = trim(first.textContent.replace('更多', ''));
+        if (t && t.length <= 40) { return t; }
       }
-      out.push({ title: title, short: shortName(title), kind: sectionKind(title), series: sid[1], more: url, videos: vids });
+    }
+    return '';
+  }
+
+  // One section per series on the index, in page order. Sections with a 更多 link
+  // can be read in full later; the rest (cups, one-offs) are complete as listed.
+  function sectionsFromDoc(doc) {
+    var more = {}, out = [], bySeries = {};
+    toArray(doc.querySelectorAll('a[href]')).forEach(function (a) {
+      if (trim(a.textContent) !== '更多') { return; }
+      var url = samePath(a.getAttribute('href')), sid = /(\d+)\/?$/.exec(url || '');
+      if (sid && !more[sid[1]]) { more[sid[1]] = { url: url, title: trim(a.parentElement.textContent.replace('更多', '')) }; }
+    });
+    var links = toArray(doc.querySelectorAll('a[href]'));
+    for (var i = 0; i < links.length; i++) {
+      var v = videosFrom({ querySelectorAll: function () { return [links[i]]; } })[0];
+      if (!v) { continue; }
+      var sec = bySeries[v.series];
+      if (!sec) {
+        var m = more[v.series], title = (m && m.title) || headingNear(links[i]);
+        if (!title) { continue; }
+        sec = bySeries[v.series] = { title: title, short: shortName(title), kind: sectionKind(title), series: v.series,
+          more: m ? m.url : null, videos: [] };
+        out.push(sec);
+      }
+      if (!sec.videos.some(function (x) { return x.id === v.id; })) { sec.videos.push(v); }
     }
     return out;
   }
@@ -662,15 +722,24 @@
     return out;
   }
 
+  // Calls back (data or null, step that failed). Tries the index the menus point to, then
+  // the last one that worked, then last season's known address.
   function loadReplays(done) {
     var c = cached('rep', FRESH_MS);
-    if (c) { done(c); return; }
-    findVodIndex(function (url) {
-      if (!url) { done(null); return; }
-      fetchDoc(url, function (doc) {
-        var secs = doc ? sectionsFromDoc(doc) : [];
-        done(secs.length ? keep('rep', { sections: secs }) : null);
-      });
+    if (c) { done(c, null); return; }
+    findVodIndex(function (url, why) {
+      var tries = [], seen = {};
+      [url, store('vodIndexLast'), FALLBACK_VOD_INDEX].forEach(function (u) { if (u && !seen[u]) { seen[u] = true; tries.push(u); } });
+      var next = function (k) {
+        if (k >= tries.length) { done(null, why || 'list'); return; }
+        fetchDoc(tries[k], function (doc) {
+          var secs = doc ? sectionsFromDoc(doc) : [];
+          if (!secs.length) { next(k + 1); return; }
+          store('vodIndexLast', tries[k]);
+          done(keep('rep', { sections: secs }), null);
+        });
+      };
+      next(0);
     });
   }
 
@@ -678,6 +747,7 @@
   function loadSection(sec, done) {
     var c = cached('sec.' + sec.series, FRESH_MS);
     if (c) { done(c); return; }
+    if (!sec.more) { done(sec.videos); return; }
     fetchDoc(sec.more, function (doc) {
       var vids = doc ? videosFrom(doc).filter(sameSeries(sec.series)) : [];
       done(vids.length ? keep('sec.' + sec.series, vids) : sec.videos);
@@ -708,7 +778,7 @@
     return app;
   }
 
-  var TABS = [['指南 Guide', 'home'], ['重播 Replays', 'replays'], ['登入 Sign in', 'signin']];
+  var TABS = [['直播 LIVE', 'home'], ['重播 Replays', 'replays'], ['登入 Sign in', 'signin']];
 
   function topBar(app, current, focusTab) {
     var bar = el('div', 'etv-top');
@@ -721,6 +791,7 @@
       t.setAttribute('data-tab', TABS[i][1]);
       bar.appendChild(t);
     }
+    if (state.signedIn === false) { bar.appendChild(el('div', 'etv-signhint', '未登入 Not signed in')); }
     bar.appendChild(el('div', 'etv-date', dateLine()));
     var c = el('div', 'etv-clock etv-n', clock());
     c.id = 'etv-clock';
@@ -1023,8 +1094,18 @@
       ht.appendChild(btns);
     } else {
       ht.appendChild(el('div', 'etv-label', 'REPLAYS'));
-      ht.appendChild(el('div', 'etv-title', d.failed ? '重播清單讀不到' : '讀取重播清單…'));
-      ht.appendChild(el('div', 'etv-meta', d.failed ? 'Couldn\'t load ELTA\'s replay lists. Press OK to try again.' : 'Loading ELTA\'s replay lists'));
+      if (!d.failed) {
+        ht.appendChild(el('div', 'etv-title', '讀取重播清單…'));
+        ht.appendChild(el('div', 'etv-meta', 'Loading ELTA\'s replay lists'));
+      } else if (state.signedIn === false) {
+        ht.appendChild(el('div', 'etv-title', '請先登入'));
+        ht.appendChild(el('div', 'etv-meta', '你還沒登入 ELTA。按 ▲ 到「登入 Sign in」，登入後回來按 OK。'));
+        ht.appendChild(el('div', 'etv-meta', 'You\'re not signed in. Go up to Sign in, then come back and press OK.'));
+      } else {
+        ht.appendChild(el('div', 'etv-title', '重播清單讀不到'));
+        ht.appendChild(el('div', 'etv-meta', 'Couldn\'t load ELTA\'s replay lists. Press OK to try again.'));
+      }
+      if (d.failed) { ht.appendChild(el('div', 'etv-why', 'myELTA ' + window.__eltaTv.version + ' · ' + (d.why || '?'))); }
     }
     app.appendChild(ht);
 
@@ -1049,7 +1130,7 @@
       });
       full.appendChild(t1);
     } else {
-      full.appendChild(el('div', 'etv-msgrow', d.failed ? '讀不到 Couldn\'t load' : '讀取中 Loading…'));
+      full.appendChild(el('div', 'etv-msgrow', !d.failed ? '讀取中 Loading…' : (state.signedIn === false ? '請先登入 Sign in first' : '讀不到 Couldn\'t load')));
     }
     stack.appendChild(full);
 
@@ -1063,7 +1144,7 @@
       var top = /第(\d+)輪/.exec(x.v.title);
       t2.appendChild(card('', top ? 'R' + top[1] : (pm.date || ''), trim(x.v.title.replace(/^\d{1,2}\/\d{1,2}\s*/, '')), x.sec.short, '', focusRow === R_HL && col(R_HL) === i));
     });
-    hl.appendChild(hv.length ? t2 : el('div', 'etv-msgrow', d.sections ? '沒有精華 No highlights listed' : '讀取中 Loading…'));
+    hl.appendChild(hv.length ? t2 : el('div', 'etv-msgrow', d.sections ? '沒有精華 No highlights listed' : (d.failed ? '—' : '讀取中 Loading…')));
     stack.appendChild(hl);
 
     // Catch-up on the sports channels
@@ -1094,7 +1175,7 @@
     stack.appendChild(mt);
     app.appendChild(stack);
 
-    footer(app, [['OK', '播放 Play'], ['◀ ▶', '瀏覽 Browse'], ['▲ ▼', '分類 Rows'], ['Back', '指南 Guide']]);
+    footer(app, [['OK', '播放 Play'], ['◀ ▶', '瀏覽 Browse'], ['▲ ▼', '分類 Rows'], ['Back', '直播 LIVE']]);
     if (state.panel && state.panel.kind === 'versions') { drawVersions(); }
     if (!keepFocus) { loadAllReplays(); }
   }
@@ -1104,8 +1185,8 @@
   function loadAllReplays() {
     var d = repData();
     d.failed = false;
-    loadReplays(function (data) {
-      if (!data) { d.failed = true; repaintReplays(); return; }
+    loadReplays(function (data, why) {
+      if (!data) { d.failed = true; d.why = why; repaintReplays(); return; }
       d.sections = data.sections;
       if (state.r.league >= leagues().length) { state.r.league = 0; }
       repaintReplays();
@@ -1480,7 +1561,7 @@
     var dock = el('div', 'etv-dock');
     var head = el('div', 'etv-dockhead');
     head.appendChild(el('span', 'etv-label', 'CHANNELS'));
-    head.appendChild(el('span', 'etv-label etv-off', '黃鍵 回看 YELLOW CATCH-UP'));
+    head.appendChild(el('span', 'etv-label etv-off', '◀ ▶ 換台 CHANNEL   黃鍵 回看 YELLOW CATCH-UP'));
     var c = el('div', 'etv-clock etv-n', clock());
     head.appendChild(c);
     dock.appendChild(head);
@@ -1503,7 +1584,8 @@
     else if (code === K.DOWN) { p.index = (p.index + 1) % n; drawDock(); }
     else if (code === K.ENTER) { var ch = p.rows[p.index].ch; closePanel(); playChannel(ch); }
     else if (code === K.YELLOW) { closePanel(); openCatchup(); }
-    else if (code === K.BACK || code === K.ESC || code === K.LEFT || code === K.RED) { closePanel(); }
+    else if (code === K.LEFT || code === K.RIGHT) { closePanel(); zap(code === K.LEFT ? -1 : 1); }
+    else if (code === K.BACK || code === K.ESC || code === K.RED) { closePanel(); }
     return true;
   }
 
@@ -1696,7 +1778,7 @@
     form.appendChild(formButton('改用 ELTA 原登入頁 Use ELTA\'s sign-in page', showPage, true));
     form.appendChild(msg);
     app.appendChild(form);
-    footer(app, [['OK', '輸入 Type'], ['Back', '指南 Guide']]);
+    footer(app, [['OK', '輸入 Type'], ['Back', '直播 LIVE']]);
     focusApp(email);
   }
 
@@ -1708,20 +1790,47 @@
     input.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
+  // ELTA's sign-in box isn't a <form>, and its header has a search box and a search
+  // button first in the page. So look only inside the smallest block around the password
+  // field, take the text field just before it, and the button that says 登入.
   function eltaLoginFields() {
     var notOurs = function (n) { return !state.app || !state.app.contains(n); };
     var pw = toArray(document.querySelectorAll('input[type="password"]')).filter(notOurs)[0];
     if (!pw) { return null; }
-    var scope = pw.form || document;
-    var user = toArray(scope.querySelectorAll('input[type="email"], input[type="text"], input[type="tel"], input:not([type])'))
-      .filter(notOurs)[0];
-    var submit = null;
-    var buttons = toArray(scope.querySelectorAll('button, input[type="submit"], a, [role="button"]')).filter(notOurs);
-    for (var i = 0; i < buttons.length; i++) {
-      var label = (buttons[i].textContent || buttons[i].value || '').replace(/\s+/g, '');
-      if (buttons[i].type === 'submit' || /^(登入|登录|Login|Signin|會員登入)$/i.test(label)) { submit = buttons[i]; break; }
+    var TEXTS = 'input[type="email"], input[type="text"], input[type="tel"], input:not([type])';
+    var box = pw.parentElement, user = null, submit = null;
+    for (var up = 0; up < 6 && box && !(user && submit); up++) {
+      var fields = toArray(box.querySelectorAll(TEXTS)).filter(notOurs);
+      user = null;
+      for (var i = 0; i < fields.length; i++) {
+        // the last text field that comes before the password field
+        if (fields[i].compareDocumentPosition(pw) & 4) { user = fields[i]; }
+      }
+      var buttons = toArray(box.querySelectorAll('button, input[type="submit"], a, [role="button"]')).filter(notOurs);
+      submit = null;
+      for (var b = 0; b < buttons.length; b++) {
+        var label = (buttons[b].textContent || buttons[b].value || '').replace(/\s+/g, '');
+        if (/^(登入|登录|Login|Signin|會員登入)$/i.test(label) && (buttons[b].compareDocumentPosition(pw) & 2)) { submit = buttons[b]; break; }
+      }
+      if (!(user && submit)) { box = box.parentElement; }
     }
     return user ? { user: user, pw: pw, form: pw.form, submit: submit } : null;
+  }
+
+  // A message ELTA shows after sign-in (wrong password, device limit ...), hidden behind
+  // our screen. Returns its text, or ''.
+  function eltaMessage() {
+    var sel = '[role="dialog"], [role="alertdialog"], .modal.show, .modal.in, .swal2-popup, .swal-modal, .sweet-alert, ' +
+      '.el-message, .el-message-box, .layui-layer, .toast, .alert, .error, .err, .invalid-feedback, .help-block';
+    var list = toArray(document.querySelectorAll(sel));
+    for (var i = 0; i < list.length; i++) {
+      if (state.app && state.app.contains(list[i])) { continue; }
+      var cs = window.getComputedStyle(list[i]);
+      if (cs.display === 'none') { continue; }
+      var t = trim(list[i].textContent);
+      if (t && t.length > 1) { return t.slice(0, 140); }
+    }
+    return '';
   }
 
   function submitSignin(email, pass, msg) {
@@ -1735,11 +1844,25 @@
     if (f.submit) { f.submit.click(); }
     else if (f.form && f.form.requestSubmit) { f.form.requestSubmit(); }
     else if (f.form) { f.form.submit(); }
-    setTimeout(function () {
-      if (state.mode === 'signin' && isLoginPage()) {
+    else {
+      var ev = { bubbles: true, keyCode: 13, which: 13, key: 'Enter' };
+      f.pw.dispatchEvent(new KeyboardEvent('keydown', ev));
+      f.pw.dispatchEvent(new KeyboardEvent('keyup', ev));
+    }
+    var checks = 0;
+    var check = function () {
+      if (state.mode !== 'signin' || !isLoginPage()) { return; }
+      checks++;
+      var said = eltaMessage();
+      if (said) {
+        msg.textContent = 'ELTA：' + said + '  (藍鍵看原網頁 Blue shows ELTA\'s page)';
+      } else if (checks >= 5) {
         msg.textContent = '還沒登入成功，請改用 ELTA 原登入頁  Not signed in yet: try ELTA\'s sign-in page';
+        return;
       }
-    }, 10000);
+      setTimeout(check, window.__etvTestShort ? 20 : 2000);
+    };
+    setTimeout(check, window.__etvTestShort ? 20 : 2000);
   }
 
   /* ---------- My team (a word searched on ELTA, kept on the TV) ---------- */
@@ -1847,9 +1970,15 @@
     }
   }
 
+  // Closing the TV keyboard (Done or Back) can blur the field first and then send Back.
+  // A Back that comes right after typing only closes the keyboard; it never leaves the screen.
+  function justTyped() { return Date.now() - (state.typedAt || 0) < 1500; }
+
   function pageKey(code, typing, active) {
+    if (code === K.IME_DONE || code === K.IME_CANCEL) { if (typing) { active.blur(); } return true; }
     if (code === K.BACK || code === K.ESC || code === K.BLUE) {
       if (typing) { active.blur(); return true; }
+      if (code !== K.BLUE && justTyped()) { return true; }
       leavePage();
       return true;
     }
@@ -1865,11 +1994,13 @@
   function formKey(code, typing, active) {
     if (code === K.BACK || code === K.ESC) {
       if (typing) { active.blur(); return true; }
+      if (justTyped()) { return true; }
       if (state.mode === 'team') { showReplays(true); } else { go(HOME_PATH); }
       return true;
     }
     if (typing && (code === K.LEFT || code === K.RIGHT) && active.value) { return false; }
-    if (typing && code === K.ENTER) { active.blur(); moveApp('down'); return true; }
+    if (typing && (code === K.ENTER || code === K.IME_DONE)) { active.blur(); moveApp('down'); return true; }
+    if (typing && code === K.IME_CANCEL) { active.blur(); return true; }
     if (code === K.LEFT) { moveApp('left'); return true; }
     if (code === K.RIGHT) { moveApp('right'); return true; }
     if (code === K.UP) { if (typing) { active.blur(); } moveApp('up'); return true; }
@@ -1898,10 +2029,10 @@
       if (code === K.BACK || code === K.ESC || code === K.STOP) { go(HOME_PATH + '#replays'); return true; }
       return true;
     }
-    if (code === K.UP) { zap(-1); return true; }
-    if (code === K.DOWN) { zap(1); return true; }
-    if (code === K.RED) { openDock(); return true; }
-    if (code === K.LEFT || code === K.RIGHT) { showInfo(); return true; }
+    // Live: Left / Right change channel, Up / Down (or Red, or OK) open the guide dock.
+    if (code === K.LEFT) { zap(-1); return true; }
+    if (code === K.RIGHT) { zap(1); return true; }
+    if (code === K.UP || code === K.DOWN || code === K.RED) { openDock(); return true; }
     if (code === K.BACK || code === K.ESC || code === K.STOP) { go(HOME_PATH); return true; }
     return true;
   }
@@ -1909,6 +2040,19 @@
   function handle(code) {
     var active = document.activeElement;
     var typing = isTextInput(active);
+
+    // While a text field is focused the TV keyboard is up: every key belongs to it
+    // (arrows move on the keyboard, OK types a letter). Only its Done / Cancel keys and
+    // Back are ours, and they just close the keyboard.
+    if (typing) {
+      if (code === K.IME_DONE || code === K.IME_CANCEL || code === K.BACK || code === K.ESC) {
+        active.blur();
+        state.typedAt = Date.now();
+        if (code === K.IME_DONE && state.mode !== 'page' && appTargets().length) { moveApp('down'); }
+        return true;
+      }
+      return false;
+    }
 
     if (state.mode === 'page') { return pageKey(code, typing, active); }
 
@@ -1953,6 +2097,7 @@
 
   function route() {
     closePanel();
+    noteSignIn(document);
     if (isPlayPage()) { showPlayer(false); }
     else if (isVodPage()) { showPlayer(true); }
     else if (isLoginPage()) { showSignin(); }
@@ -1969,6 +2114,7 @@
   function start() {
     addStyles();
     window.addEventListener('keydown', onKey, true);
+    document.addEventListener('focusout', function (e) { if (isTextInput(e.target)) { state.typedAt = Date.now(); } }, true);
     route();
     setInterval(function () {
       var c = document.getElementById('etv-clock');

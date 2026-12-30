@@ -1,4 +1,4 @@
-# myELTA 3 (Samsung TV, TizenBrew module)
+# myELTA 3.0.1 (Samsung TV, TizenBrew module)
 
 > myELTA is an unofficial personal viewer. It is not made by or affiliated with
 > ELTA (愛爾達), uses no ELTA logos, and needs your own ELTA subscription.
@@ -6,7 +6,7 @@
 myELTA opens ELTA.TV (eltaott.tv) on the Samsung TV but **hides ELTA's website
 completely**. You only see myELTA's own screens, built for the remote:
 
-- **Guide (home):** tonight's big match in a scoreboard panel with its kick-off
+- **直播 LIVE (home):** tonight's big match in a scoreboard panel with its kick-off
   time in big numerals, then a timeline of channels (sports first) with what's
   on now and next, and a line for the current time. Focus is solid volt.
 - **Replays:** full matches by league, highlights, 2-day catch-up on the sports
@@ -14,8 +14,9 @@ completely**. You only see myELTA's own screens, built for the remote:
   open Replays (at most 5 minutes old), so new cups, rounds and matches appear
   by themselves. Versions of one match (原音, 數據視角, 球員特寫視角, 無廣告版 …)
   are grouped under one card.
-- **Player:** the video full screen. OK opens a guide dock at the bottom to
-  switch channel; Yellow opens catch-up for the channel you're on.
+- **Player:** the video full screen. Left / Right change channel; Up / Down
+  (or OK, or Red) open a guide dock at the bottom; Yellow opens catch-up for
+  the channel you're on.
 - **Sign in:** a simple Email + Password screen that fills in ELTA's own
   sign-in form behind the scenes.
 
@@ -24,7 +25,7 @@ because playback and copy protection have to stay ELTA's.
 
 ## Files
 
-- `package.json`: the module description TizenBrew reads (version 3.0.0).
+- `package.json`: the module description TizenBrew reads (version 3.0.1).
 - `dist/userScript.js`: the whole app (plain ES5). It's built by joining the
   files in `build-v3/` in order: `cat build-v3/0*.js > dist/userScript.js`.
 - `tests/remote-keys.test.js`: desktop tests of every screen and key against
@@ -81,18 +82,18 @@ Your module name is then `gh/<your-github-user>/myELTA@3.0.0`.
 
 ## Remote control
 
-| Key | Guide | Replays | Watching live | Watching a replay |
+| Key | 直播 LIVE | Replays | Watching live | Watching a replay |
 |---|---|---|---|---|
-| Arrows | Up / Down: channel. Left / Right: now / next. Up past the top: the big match, then the tabs | Up / Down: rows. Left / Right: browse a row. On the league row, Left / Right switches league | Up / Down: change channel. Left / Right: show the info strip | Left / Right: back / forward 10 s |
-| OK | Watch (on "next" it tells you the start time) | Play (a match with versions shows the Versions list) | Open the guide dock (Up / Down, OK to switch, Back closes) | Pause / play |
+| Arrows | Up / Down: channel. Left / Right: now / next. Up past the top: the big match, then the tabs | Up / Down: rows. Left / Right: browse a row. On the league row, Left / Right switches league | Left / Right: change channel. Up / Down: open the guide dock and move through it (OK switches, Back closes) | Left / Right: back / forward 10 s |
+| OK | Watch (on "next" it tells you the start time) | Play (a match with versions shows the Versions list) | Open the guide dock | Pause / play |
 | Rewind / FF | | | Back 10 s / forward 30 s | Back 10 s / forward 30 s |
 | Number keys | Go to that channel (1 = 體育1台, two digits for 10+) | Same | Same | Same |
 | CH up / down | Previous / next channel | Same | Same | Same |
-| Back | (Press Exit to leave) | Guide | Guide | Replays |
+| Back | (Press Exit to leave) | 直播 LIVE | 直播 LIVE | Replays |
 | Play / Pause | | | Pause or resume | Pause or resume |
 | Green | Last channel | Last channel | The channel before | Last channel |
-| Yellow | Replays | Guide | Catch-up for this channel (last 2 days; Left / Right changes day) | Guide |
-| Red | Top of the guide | Full matches row | Guide dock | |
+| Yellow | Replays | 直播 LIVE | Catch-up for this channel (last 2 days; Left / Right changes day) | 直播 LIVE |
+| Red | Top of the guide | Full matches row | Guide dock (handy if OK reads as a hold) | |
 | Blue | ELTA's own page, only to fix a problem (Back returns) | Same | Same | Same |
 
 Catch-up works on 體育1–4台 and 體育MAX1–10台 only (that's what your plan
@@ -103,7 +104,16 @@ My team: in Replays, go down to My team, press OK on the star card and type the
 team as ELTA writes it (for example 利物浦). myELTA then searches ELTA for that
 team's replays each time Replays opens.
 
+Typing (sign in, My team): press OK on a field to open the TV keyboard. While it's
+open every key belongs to the keyboard. Press its Done (完成) to move to the next
+field, or Back to just close it.
+
 ## Updating
+
+From 3.0.0 to 3.0.1: replace `package.json` and `dist/userScript.js`, commit, then
+`git tag 3.0.1 && git push && git push origin 3.0.1`, and change the module in TizenBrew to
+`gh/williamtwlincreate-dot/myElta@3.0.1`.
+
 
 Change files, bump `version` in `package.json`, push, tag (for example `3.0.1`),
 and change the module name in TizenBrew to the new tag.

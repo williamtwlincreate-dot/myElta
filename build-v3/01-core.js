@@ -1,5 +1,5 @@
 /*
- * myELTA 3.0 (TizenBrew site module for Samsung Tizen TVs)
+ * myELTA 3.0.1 (TizenBrew site module for Samsung Tizen TVs)
  * Unofficial personal viewer. Not made by or affiliated with ELTA.
  *
  * Injected into https://eltaott.tv/ on every page load. It hides ELTA's own
@@ -17,14 +17,15 @@
   'use strict';
   if (window.__eltaTv) { return; }
   try { if (window.self !== window.top) { return; } } catch (e) { return; } // top page only
-  window.__eltaTv = { version: '3.0.0' };
+  window.__eltaTv = { version: '3.0.1' };
 
   var K = {
     LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
     BACK: 10009, ESC: 27,
     PLAYPAUSE: 10252, PLAY: 415, PAUSE: 19, STOP: 413, FF: 417, RW: 412,
     CH_UP: 427, CH_DOWN: 428,
-    RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406
+    RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
+    IME_DONE: 65376, IME_CANCEL: 65385   // the TV keyboard's Done / Cancel
   };
   var HOME_PATH = '/channel/';
   var PLAY_PATH = /\/channel\/play\/\d+\/\d+/;
@@ -64,7 +65,8 @@
     guide: null,         // { rows:[...], featured:{...} }
     g: { zone: 'grid', tab: 0, row: 0, col: 0, top: 0 },
     r: { zone: 'rows', tab: 1, row: 0, cols: {}, league: 0 },
-    rep: null            // replays data
+    rep: null,           // replays data
+    signedIn: null       // true / false / null (not known yet)
   };
 
   /* ---------- helpers ---------- */
@@ -147,9 +149,11 @@
     xhr.timeout = 15000;
     xhr.onload = function () {
       var doc = null;
-      if (xhr.status >= 200 && xhr.status < 300) {
+      // Some TV web engines report status 0 for a good same-site answer; the text decides then.
+      if ((xhr.status >= 200 && xhr.status < 300) || (xhr.status === 0 && xhr.responseText)) {
         try { doc = new DOMParser().parseFromString(xhr.responseText, 'text/html'); } catch (e) { doc = null; }
       }
+      if (doc) { noteSignIn(doc); }
       done(doc);
     };
     xhr.onerror = xhr.ontimeout = function () { done(null); };
@@ -162,3 +166,17 @@
     return c && c.at && (now() - c.at) < maxAge ? c.data : null;
   }
   function keep(key, data) { store(key, { at: now(), data: data }); return data; }
+
+  // ELTA's header shows 登入 / 註冊 when signed out and a sign-out link when signed in.
+  // Returns true, false, or null when the page doesn't say.
+  function signedIn(doc) {
+    if (!doc || !doc.querySelector) { return null; }
+    if (doc.querySelector('a[href*="logout"]')) { return true; }
+    var as = toArray(doc.querySelectorAll('a[href*="/member/login"]'));
+    for (var i = 0; i < as.length; i++) { if (trim(as[i].textContent) === '登入') { return false; } }
+    return null;
+  }
+  function noteSignIn(doc) {
+    var s = signedIn(doc);
+    if (s !== null) { state.signedIn = s; }
+  }

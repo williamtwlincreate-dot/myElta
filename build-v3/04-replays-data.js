@@ -3,11 +3,18 @@
 
   var VIDEO_LINK = /\/(\d+)\/(\d+)\/?(?:[?#].*)?$/;
 
-  function linkByText(doc, re) {
+  // A link's words: its text, else its picture's alt text, else its title.
+  function linkText(a) {
+    var img = a.querySelector('img[alt]');
+    return trim(a.textContent) || (img && trim(img.getAttribute('alt'))) || trim(a.getAttribute('title'));
+  }
+
+  function linkBy(doc, textRe, hrefRe) {
     var as = toArray(doc.querySelectorAll('a[href]'));
     for (var i = 0; i < as.length; i++) {
       var h = as[i].getAttribute('href') || '';
-      if (re.test(trim(as[i].textContent)) && h.indexOf('javascript') !== 0 && h !== '#') { return h; }
+      if (h.indexOf('javascript') === 0 || h === '#') { continue; }
+      if ((textRe && textRe.test(linkText(as[i]))) || (hrefRe && hrefRe.test(samePath(h)))) { return samePath(h); }
     }
     return null;
   }
@@ -18,17 +25,28 @@
     return m ? m[1] : href;
   }
 
-  // The football video index: front page -> 足球VIP -> 賽事影音. The season slug changes,
-  // so it's found by the menu's own words, not a fixed address.
+  // ELTA's football video index, e.g. /activity_area_football2026/vod/football2026
+  var VOD_INDEX = /^\/activity_area_[^\/]+\/vod\/[^\/?#]+\/?$/;
+  // Last season's known address, used only if the menus can't be read.
+  var FALLBACK_VOD_INDEX = '/activity_area_football2026/vod/football2026';
+
+  // Finds the index: front page -> 足球VIP -> 賽事影音. The season slug changes, so it's
+  // found by the menus, not a fixed address. Calls back (url or null, step that failed).
   function findVodIndex(done) {
     var c = cached('vodIndex', 24 * 3600 * 1000);
-    if (c) { done(c); return; }
+    if (c) { done(c, null); return; }
+    var here = linkBy(document, /^賽事影音$/, VOD_INDEX);
+    if (here) { done(keep('vodIndex', here), null); return; }
     fetchDoc('/', function (doc) {
-      var vip = doc ? samePath(linkByText(doc, /足球\s*VIP/i)) : null;
-      if (!vip) { done(null); return; }
+      if (!doc) { done(null, 'home'); return; }
+      var direct = linkBy(doc, /^賽事影音$/, VOD_INDEX);
+      if (direct) { done(keep('vodIndex', direct), null); return; }
+      var vip = linkBy(doc, /足球\s*VIP/i, null) || linkBy(document, /足球\s*VIP/i, null);
+      if (!vip) { done(null, 'vip'); return; }
       fetchDoc(vip, function (doc2) {
-        var vod = doc2 ? samePath(linkByText(doc2, /^賽事影音$/)) : null;
-        done(vod ? keep('vodIndex', vod) : null);
+        if (!doc2) { done(null, 'vip-page'); return; }
+        var vod = linkBy(doc2, /賽事影音/, VOD_INDEX);
+        done(vod ? keep('vodIndex', vod) : null, vod ? null : 'menu');
       });
     });
   }
@@ -42,8 +60,7 @@
       if (onlySports && href.indexOf('/sports/play/') === -1) { continue; }
       var m = VIDEO_LINK.exec(href);
       if (!m || seen[m[2]]) { continue; }
-      var img = as[i].querySelector('img[alt]');
-      var title = trim(as[i].textContent) || (img && trim(img.getAttribute('alt'))) || trim(as[i].getAttribute('title'));
+      var title = linkText(as[i]);
       if (!title) { continue; }
       seen[m[2]] = true;
       out.push({ series: m[1], id: m[2], title: title, url: '/sports/play/1/' + m[1] + '/' + m[2] });
@@ -67,7 +84,7 @@
       if (SHORT[i][0].test(title)) {
         var s = SHORT[i][1];
         var who = /(德國|法國|歐洲|英格蘭|蘇格蘭)超級盃/.exec(title);
-        return who && s === '超級盃' ? who[1].slice(0, 1) + s : s;
+        return who && s === '超級盃' ? who[0] : s;
       }
     }
     return trim(title.replace(/^\d{4}(-\d{2})?\s*/, '')).slice(0, 8);
@@ -75,23 +92,43 @@
 
   function sameSeries(id) { return function (v) { return v.series === id; }; }
 
-  function sectionsFromDoc(doc) {
-    var out = [], seen = {};
-    var mores = toArray(doc.querySelectorAll('a[href]')).filter(function (a) { return trim(a.textContent) === '更多'; });
-    for (var i = 0; i < mores.length; i++) {
-      var head = mores[i].parentElement;
-      var title = trim(head.textContent.replace('更多', ''));
-      var url = samePath(mores[i].getAttribute('href'));
-      var sid = /(\d+)\/?$/.exec(url || '');
-      if (!title || !sid || seen[sid[1]]) { continue; }
-      seen[sid[1]] = true;
-      // The section's videos sit near its heading; climb until some show up, then keep only this series.
-      var box = head, vids = [];
-      for (var up = 0; up < 4 && box && !vids.length; up++) {
-        box = box.parentElement;
-        if (box) { vids = videosFrom(box).filter(sameSeries(sid[1])); }
+  // The heading of the block a video link sits in: the first child of an ancestor that
+  // doesn't hold the link itself (ELTA: <div>title <a>更多</a></div><div>videos</div>).
+  function headingNear(a) {
+    var node = a;
+    for (var up = 0; up < 6 && node; up++) {
+      node = node.parentElement;
+      var first = node && node.firstElementChild;
+      if (first && !first.contains(a)) {
+        var t = trim(first.textContent.replace('更多', ''));
+        if (t && t.length <= 40) { return t; }
       }
-      out.push({ title: title, short: shortName(title), kind: sectionKind(title), series: sid[1], more: url, videos: vids });
+    }
+    return '';
+  }
+
+  // One section per series on the index, in page order. Sections with a 更多 link
+  // can be read in full later; the rest (cups, one-offs) are complete as listed.
+  function sectionsFromDoc(doc) {
+    var more = {}, out = [], bySeries = {};
+    toArray(doc.querySelectorAll('a[href]')).forEach(function (a) {
+      if (trim(a.textContent) !== '更多') { return; }
+      var url = samePath(a.getAttribute('href')), sid = /(\d+)\/?$/.exec(url || '');
+      if (sid && !more[sid[1]]) { more[sid[1]] = { url: url, title: trim(a.parentElement.textContent.replace('更多', '')) }; }
+    });
+    var links = toArray(doc.querySelectorAll('a[href]'));
+    for (var i = 0; i < links.length; i++) {
+      var v = videosFrom({ querySelectorAll: function () { return [links[i]]; } })[0];
+      if (!v) { continue; }
+      var sec = bySeries[v.series];
+      if (!sec) {
+        var m = more[v.series], title = (m && m.title) || headingNear(links[i]);
+        if (!title) { continue; }
+        sec = bySeries[v.series] = { title: title, short: shortName(title), kind: sectionKind(title), series: v.series,
+          more: m ? m.url : null, videos: [] };
+        out.push(sec);
+      }
+      if (!sec.videos.some(function (x) { return x.id === v.id; })) { sec.videos.push(v); }
     }
     return out;
   }
@@ -109,15 +146,24 @@
     return out;
   }
 
+  // Calls back (data or null, step that failed). Tries the index the menus point to, then
+  // the last one that worked, then last season's known address.
   function loadReplays(done) {
     var c = cached('rep', FRESH_MS);
-    if (c) { done(c); return; }
-    findVodIndex(function (url) {
-      if (!url) { done(null); return; }
-      fetchDoc(url, function (doc) {
-        var secs = doc ? sectionsFromDoc(doc) : [];
-        done(secs.length ? keep('rep', { sections: secs }) : null);
-      });
+    if (c) { done(c, null); return; }
+    findVodIndex(function (url, why) {
+      var tries = [], seen = {};
+      [url, store('vodIndexLast'), FALLBACK_VOD_INDEX].forEach(function (u) { if (u && !seen[u]) { seen[u] = true; tries.push(u); } });
+      var next = function (k) {
+        if (k >= tries.length) { done(null, why || 'list'); return; }
+        fetchDoc(tries[k], function (doc) {
+          var secs = doc ? sectionsFromDoc(doc) : [];
+          if (!secs.length) { next(k + 1); return; }
+          store('vodIndexLast', tries[k]);
+          done(keep('rep', { sections: secs }), null);
+        });
+      };
+      next(0);
     });
   }
 
@@ -125,6 +171,7 @@
   function loadSection(sec, done) {
     var c = cached('sec.' + sec.series, FRESH_MS);
     if (c) { done(c); return; }
+    if (!sec.more) { done(sec.videos); return; }
     fetchDoc(sec.more, function (doc) {
       var vids = doc ? videosFrom(doc).filter(sameSeries(sec.series)) : [];
       done(vids.length ? keep('sec.' + sec.series, vids) : sec.videos);

@@ -14,7 +14,7 @@
     return app;
   }
 
-  var TABS = [['指南 Guide', 'home'], ['重播 Replays', 'replays'], ['登入 Sign in', 'signin']];
+  var TABS = [['直播 LIVE', 'home'], ['重播 Replays', 'replays'], ['登入 Sign in', 'signin']];
 
   function topBar(app, current, focusTab) {
     var bar = el('div', 'etv-top');
@@ -27,6 +27,7 @@
       t.setAttribute('data-tab', TABS[i][1]);
       bar.appendChild(t);
     }
+    if (state.signedIn === false) { bar.appendChild(el('div', 'etv-signhint', '未登入 Not signed in')); }
     bar.appendChild(el('div', 'etv-date', dateLine()));
     var c = el('div', 'etv-clock etv-n', clock());
     c.id = 'etv-clock';

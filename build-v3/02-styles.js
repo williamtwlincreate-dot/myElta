@@ -30,6 +30,9 @@
       '.etv-tab{font-size:28px;font-weight:500;color:#8a8a8a;margin-right:56px;padding:8px 0;border-bottom:5px solid transparent;}',
       '.etv-tab.etv-cur{color:#fff;font-weight:700;border-bottom-color:' + VOLT + ';}',
       '.etv-tab.etv-focus{color:#000;background:' + VOLT + ';border-radius:12px;padding:8px 18px;margin-left:-18px;margin-right:38px;border-bottom-color:transparent;}',
+      '.etv-signhint{margin-left:auto;font-size:22px;font-weight:700;color:' + VOLT + ';border:2px solid ' + VOLT + ';border-radius:18px;padding:4px 16px;}',
+      '.etv-signhint+.etv-date{margin-left:24px;}',
+      '.etv-why{font-size:20px;color:#5c5c5c;margin-top:16px;}',
       '.etv-date{margin-left:auto;font-size:26px;color:#8a8a8a;margin-right:20px;}',
       '.etv-clock{font-size:48px;}',
 
@@ -79,7 +82,8 @@
       '.etv-blk.etv-focus:before{display:none;}',
 
       // Footer hints
-      '.etv-foot{position:absolute;left:120px;right:120px;bottom:30px;font-size:24px;color:#8a8a8a;z-index:5;}',
+      '.etv-foot{position:absolute;left:0;right:0;bottom:0;padding:44px 120px 30px;font-size:24px;color:#8a8a8a;z-index:6;',
+      'background:linear-gradient(rgba(0,0,0,0),#000 45%);}',
       '.etv-foot span{margin-right:40px;}',
       '.etv-foot kbd{display:inline-block;font:700 20px sans-serif;color:#fff;background:#222;border-radius:20px;padding:6px 16px;margin-right:12px;}',
 
@@ -150,7 +154,8 @@
       '.etv-digits{position:absolute;top:50px;right:80px;font-size:96px;color:#000;background:' + VOLT + ';padding:0 30px;border-radius:16px;}',
 
       // Forms (sign in, team)
-      '.etv-form{position:absolute;left:50%;top:50%;width:820px;margin-left:-410px;margin-top:-300px;',
+      // Fixed from the top: the TV keyboard shrinks the window, so centring would push the panel over the tabs.
+      '.etv-form{position:absolute;left:50%;top:170px;width:820px;margin-left:-410px;',
       'background:#141414;border-radius:28px;padding:48px 56px;border:1.5px solid #343434;}',
       '.etv-form h1{font-size:44px;margin:0 0 8px;}',
       '.etv-form p{font-size:24px;color:#bebebe;margin:0 0 30px;}',

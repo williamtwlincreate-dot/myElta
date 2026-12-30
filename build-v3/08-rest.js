@@ -91,7 +91,7 @@
     form.appendChild(formButton('改用 ELTA 原登入頁 Use ELTA\'s sign-in page', showPage, true));
     form.appendChild(msg);
     app.appendChild(form);
-    footer(app, [['OK', '輸入 Type'], ['Back', '指南 Guide']]);
+    footer(app, [['OK', '輸入 Type'], ['Back', '直播 LIVE']]);
     focusApp(email);
   }
 
@@ -103,20 +103,47 @@
     input.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
+  // ELTA's sign-in box isn't a <form>, and its header has a search box and a search
+  // button first in the page. So look only inside the smallest block around the password
+  // field, take the text field just before it, and the button that says 登入.
   function eltaLoginFields() {
     var notOurs = function (n) { return !state.app || !state.app.contains(n); };
     var pw = toArray(document.querySelectorAll('input[type="password"]')).filter(notOurs)[0];
     if (!pw) { return null; }
-    var scope = pw.form || document;
-    var user = toArray(scope.querySelectorAll('input[type="email"], input[type="text"], input[type="tel"], input:not([type])'))
-      .filter(notOurs)[0];
-    var submit = null;
-    var buttons = toArray(scope.querySelectorAll('button, input[type="submit"], a, [role="button"]')).filter(notOurs);
-    for (var i = 0; i < buttons.length; i++) {
-      var label = (buttons[i].textContent || buttons[i].value || '').replace(/\s+/g, '');
-      if (buttons[i].type === 'submit' || /^(登入|登录|Login|Signin|會員登入)$/i.test(label)) { submit = buttons[i]; break; }
+    var TEXTS = 'input[type="email"], input[type="text"], input[type="tel"], input:not([type])';
+    var box = pw.parentElement, user = null, submit = null;
+    for (var up = 0; up < 6 && box && !(user && submit); up++) {
+      var fields = toArray(box.querySelectorAll(TEXTS)).filter(notOurs);
+      user = null;
+      for (var i = 0; i < fields.length; i++) {
+        // the last text field that comes before the password field
+        if (fields[i].compareDocumentPosition(pw) & 4) { user = fields[i]; }
+      }
+      var buttons = toArray(box.querySelectorAll('button, input[type="submit"], a, [role="button"]')).filter(notOurs);
+      submit = null;
+      for (var b = 0; b < buttons.length; b++) {
+        var label = (buttons[b].textContent || buttons[b].value || '').replace(/\s+/g, '');
+        if (/^(登入|登录|Login|Signin|會員登入)$/i.test(label) && (buttons[b].compareDocumentPosition(pw) & 2)) { submit = buttons[b]; break; }
+      }
+      if (!(user && submit)) { box = box.parentElement; }
     }
     return user ? { user: user, pw: pw, form: pw.form, submit: submit } : null;
+  }
+
+  // A message ELTA shows after sign-in (wrong password, device limit ...), hidden behind
+  // our screen. Returns its text, or ''.
+  function eltaMessage() {
+    var sel = '[role="dialog"], [role="alertdialog"], .modal.show, .modal.in, .swal2-popup, .swal-modal, .sweet-alert, ' +
+      '.el-message, .el-message-box, .layui-layer, .toast, .alert, .error, .err, .invalid-feedback, .help-block';
+    var list = toArray(document.querySelectorAll(sel));
+    for (var i = 0; i < list.length; i++) {
+      if (state.app && state.app.contains(list[i])) { continue; }
+      var cs = window.getComputedStyle(list[i]);
+      if (cs.display === 'none') { continue; }
+      var t = trim(list[i].textContent);
+      if (t && t.length > 1) { return t.slice(0, 140); }
+    }
+    return '';
   }
 
   function submitSignin(email, pass, msg) {
@@ -130,11 +157,25 @@
     if (f.submit) { f.submit.click(); }
     else if (f.form && f.form.requestSubmit) { f.form.requestSubmit(); }
     else if (f.form) { f.form.submit(); }
-    setTimeout(function () {
-      if (state.mode === 'signin' && isLoginPage()) {
+    else {
+      var ev = { bubbles: true, keyCode: 13, which: 13, key: 'Enter' };
+      f.pw.dispatchEvent(new KeyboardEvent('keydown', ev));
+      f.pw.dispatchEvent(new KeyboardEvent('keyup', ev));
+    }
+    var checks = 0;
+    var check = function () {
+      if (state.mode !== 'signin' || !isLoginPage()) { return; }
+      checks++;
+      var said = eltaMessage();
+      if (said) {
+        msg.textContent = 'ELTA：' + said + '  (藍鍵看原網頁 Blue shows ELTA\'s page)';
+      } else if (checks >= 5) {
         msg.textContent = '還沒登入成功，請改用 ELTA 原登入頁  Not signed in yet: try ELTA\'s sign-in page';
+        return;
       }
-    }, 10000);
+      setTimeout(check, window.__etvTestShort ? 20 : 2000);
+    };
+    setTimeout(check, window.__etvTestShort ? 20 : 2000);
   }
 
   /* ---------- My team (a word searched on ELTA, kept on the TV) ---------- */
@@ -242,9 +283,15 @@
     }
   }
 
+  // Closing the TV keyboard (Done or Back) can blur the field first and then send Back.
+  // A Back that comes right after typing only closes the keyboard; it never leaves the screen.
+  function justTyped() { return Date.now() - (state.typedAt || 0) < 1500; }
+
   function pageKey(code, typing, active) {
+    if (code === K.IME_DONE || code === K.IME_CANCEL) { if (typing) { active.blur(); } return true; }
     if (code === K.BACK || code === K.ESC || code === K.BLUE) {
       if (typing) { active.blur(); return true; }
+      if (code !== K.BLUE && justTyped()) { return true; }
       leavePage();
       return true;
     }
@@ -260,11 +307,13 @@
   function formKey(code, typing, active) {
     if (code === K.BACK || code === K.ESC) {
       if (typing) { active.blur(); return true; }
+      if (justTyped()) { return true; }
       if (state.mode === 'team') { showReplays(true); } else { go(HOME_PATH); }
       return true;
     }
     if (typing && (code === K.LEFT || code === K.RIGHT) && active.value) { return false; }
-    if (typing && code === K.ENTER) { active.blur(); moveApp('down'); return true; }
+    if (typing && (code === K.ENTER || code === K.IME_DONE)) { active.blur(); moveApp('down'); return true; }
+    if (typing && code === K.IME_CANCEL) { active.blur(); return true; }
     if (code === K.LEFT) { moveApp('left'); return true; }
     if (code === K.RIGHT) { moveApp('right'); return true; }
     if (code === K.UP) { if (typing) { active.blur(); } moveApp('up'); return true; }
@@ -293,10 +342,10 @@
       if (code === K.BACK || code === K.ESC || code === K.STOP) { go(HOME_PATH + '#replays'); return true; }
       return true;
     }
-    if (code === K.UP) { zap(-1); return true; }
-    if (code === K.DOWN) { zap(1); return true; }
-    if (code === K.RED) { openDock(); return true; }
-    if (code === K.LEFT || code === K.RIGHT) { showInfo(); return true; }
+    // Live: Left / Right change channel, Up / Down (or Red, or OK) open the guide dock.
+    if (code === K.LEFT) { zap(-1); return true; }
+    if (code === K.RIGHT) { zap(1); return true; }
+    if (code === K.UP || code === K.DOWN || code === K.RED) { openDock(); return true; }
     if (code === K.BACK || code === K.ESC || code === K.STOP) { go(HOME_PATH); return true; }
     return true;
   }
@@ -304,6 +353,19 @@
   function handle(code) {
     var active = document.activeElement;
     var typing = isTextInput(active);
+
+    // While a text field is focused the TV keyboard is up: every key belongs to it
+    // (arrows move on the keyboard, OK types a letter). Only its Done / Cancel keys and
+    // Back are ours, and they just close the keyboard.
+    if (typing) {
+      if (code === K.IME_DONE || code === K.IME_CANCEL || code === K.BACK || code === K.ESC) {
+        active.blur();
+        state.typedAt = Date.now();
+        if (code === K.IME_DONE && state.mode !== 'page' && appTargets().length) { moveApp('down'); }
+        return true;
+      }
+      return false;
+    }
 
     if (state.mode === 'page') { return pageKey(code, typing, active); }
 
@@ -348,6 +410,7 @@
 
   function route() {
     closePanel();
+    noteSignIn(document);
     if (isPlayPage()) { showPlayer(false); }
     else if (isVodPage()) { showPlayer(true); }
     else if (isLoginPage()) { showSignin(); }
@@ -364,6 +427,7 @@
   function start() {
     addStyles();
     window.addEventListener('keydown', onKey, true);
+    document.addEventListener('focusout', function (e) { if (isTextInput(e.target)) { state.typedAt = Date.now(); } }, true);
     route();
     setInterval(function () {
       var c = document.getElementById('etv-clock');

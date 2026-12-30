@@ -56,7 +56,8 @@ const vodIndex = `<main>
   <section><div><h2>2025-26 歐洲冠軍聯賽</h2><a href="/activity_area_football2026/vod/football2026/2304">更多</a></div>
     <ul>${V(2304, 8001, '12/11 歐冠 高原 VS 海灣 聯賽階段')}</ul></section>
   <section><div><h2>英超精華</h2><a href="/activity_area_football2026/vod/football2026/2320">更多</a></div>
-    <ul>${V(2320, 7002, '12/28 北港 VS 南城 精華')}</ul></section></main>`;
+    <ul>${V(2320, 7002, '12/28 北港 VS 南城 精華')}</ul></section>
+  <div><div>2026 英格蘭社區盾</div><div>${V(2293, 70062, '2026 英格蘭社區盾 東港 VS 北港')}</div></div></main>`;
 const eplMore = `<main>${V(2243, 9003, '12/28 英超 北港 VS 南城 第18輪(原音)')}${V(2243, 9002, '12/28 英超 北港 VS 南城 第18輪')}
   ${V(2243, 9001, '12/27 英超 東港 VS 西城 第18輪')}${V(2243, 8990, '12/21 英超 北港 VS 東港 第17輪(數據視角)')}
   ${V(2304, 8001, 'other series stays out')}</main>`;
@@ -99,7 +100,7 @@ function page(url, body, opts = {}) {
 }
 const ready = w => new Promise(r => w.document.readyState === 'loading' ? w.document.addEventListener('DOMContentLoaded', () => setTimeout(r, 30)) : setTimeout(r, 30));
 const key = (w, code) => w.dispatchEvent(new w.KeyboardEvent('keydown', { keyCode: code, bubbles: true }));
-const K = { L: 37, U: 38, R: 39, D: 40, OK: 13, BACK: 10009, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406, PP: 10252, CHDN: 428 };
+const K = { DONE: 65376, L: 37, U: 38, R: 39, D: 40, OK: 13, BACK: 10009, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406, PP: 10252, CHDN: 428 };
 const $ = (w, s) => w.document.querySelector(s);
 const $$ = (w, s) => Array.from(w.document.querySelectorAll(s));
 const txt = n => n ? n.textContent.replace(/\s+/g, ' ').trim() : null;
@@ -111,7 +112,7 @@ const chStore = JSON.stringify({ at: NOW, list: CH.map(([path, name]) => ({ path
   {
     const w = page('https://eltaott.tv/channel/', channelPage); await ready(w);
     ok($(w, 'html').classList.contains('etv-on') && $(w, '#etv-app.etv-solid'), 'ELTA\'s page hidden, our guide drawn');
-    ok(/myELTA/.test(txt($(w, '.etv-brand'))) && txt($(w, '.etv-tab.etv-cur')) === '指南 Guide', 'top bar: myELTA, Guide tab current');
+    ok(/myELTA/.test(txt($(w, '.etv-brand'))) && txt($(w, '.etv-tab.etv-cur')) === '直播 LIVE', 'top bar: myELTA, 直播 LIVE tab current');
     ok(txt($(w, '.etv-feature .etv-title')) === '北港 vs 南城' && /ON NOW/.test(txt($(w, '.etv-feature .etv-label'))), 'featured panel: the live football match ' + txt($(w, '.etv-feature .etv-title')));
     ok(txt($(w, '.etv-feature .etv-kick')) === '19:30' && /英超/.test(txt($(w, '.etv-feature .etv-meta'))), 'featured kick-off 19:30, league shown');
     ok(/MIN LEFT/.test(txt($(w, '.etv-feature .etv-livel'))), 'live progress shows minutes left: ' + txt($(w, '.etv-feature .etv-livel')));
@@ -154,7 +155,7 @@ const chStore = JSON.stringify({ at: NOW, list: CH.map(([path, name]) => ({ path
     ok(w.fetched.indexOf('/') !== -1 && w.fetched.indexOf('/activity_area_football2026') !== -1 && w.fetched.indexOf('/activity_area_football2026/vod/football2026') !== -1,
       'found the video index through 足球VIP and 賽事影音: ' + w.fetched.join(' '));
     const leagues = $$(w, '.etv-lg').map(txt);
-    ok(leagues.join(',') === '英超,歐冠', 'league tabs come from ELTA\'s sections: ' + leagues.join(','));
+    ok(leagues.join(',') === '英超,歐冠,社區盾', 'league tabs come from ELTA\'s sections: ' + leagues.join(','));
     const cards = $$(w, '.etv-rrow')[0].querySelectorAll('.etv-card');
     ok(cards.length === 3, 'full list read from the 更多 page, versions grouped: ' + cards.length + ' matches');
     ok(/2 versions/.test(txt(cards[0])) && /北港 vs 南城/.test(txt(cards[0])), 'the match with two versions shows as one card');
@@ -185,6 +186,21 @@ const chStore = JSON.stringify({ at: NOW, list: CH.map(([path, name]) => ({ path
     ok($$(w, '.etv-card').length > 0, 'catch-up and My team still shown');
   }
 
+  // ---------- Replays when the menus can't be followed: last known index ----------
+  {
+    const site = Object.assign({}, SITE, { '/': '<nav><a href="/sports/">體育</a></nav>' });
+    const w = page('https://eltaott.tv/channel/#replays', channelPage, { site }); await ready(w); await sleep(80);
+    ok($$(w, '.etv-lg').length >= 2, 'without the 足球VIP link, the last known index still loads: ' + w.fetched.join(' '));
+  }
+
+  // ---------- Replays signed out and unreadable: says to sign in ----------
+  {
+    const site = { '/': '<header><a href="/member/login">登入</a></header>' };
+    const w = page('https://eltaott.tv/channel/#replays', '<header><a href="/member/login">登入</a></header>' + channelPage, { site }); await ready(w); await sleep(80);
+    ok(/請先登入/.test(txt($(w, '.etv-herotext'))) && /Sign in/.test(txt($(w, '.etv-herotext'))), 'signed out: Replays asks to sign in instead of "couldn\'t load"');
+    ok(/3\.0\.1 · vip/.test(txt($(w, '.etv-why'))), 'shows which step failed: ' + txt($(w, '.etv-why')));
+  }
+
   // ---------- Live player and the OK guide ----------
   {
     const w = page('https://eltaott.tv/channel/play/105/5', `<div id="wrap" style="transform:scale(1)"><video id="v"></video></div>${channelPage.replace('<video id="v" data-r="0,60,960,540"></video>', '')}`,
@@ -198,9 +214,14 @@ const chStore = JSON.stringify({ at: NOW, list: CH.map(([path, name]) => ({ path
     key(w, K.OK); ok($(w, '.etv-dock') && $$(w, '.etv-dock .etv-grow').length === 3, 'OK opens the guide dock with 3 rows');
     ok(/體育2台/.test(txt($(w, '.etv-dock .etv-blk.etv-focus').closest('.etv-grow').querySelector('.etv-chname'))), 'dock starts on the channel playing');
     key(w, K.D); key(w, K.OK); ok(w.navs.pop() === '/channel/play/110/6' && !$(w, '.etv-dock'), 'Down + OK in the dock plays 體育3台');
-    key(w, K.U); ok(w.navs.pop() === '/channel/play/101/1', 'Up zaps to the channel before');
+    key(w, K.L); ok(w.navs.pop() === '/channel/play/101/1', 'Left changes to the channel before');
+    key(w, K.R); ok(w.navs.pop() === '/channel/play/110/6', 'Right changes to the next channel');
     key(w, K.CHDN); ok(w.navs.pop() === '/channel/play/110/6', 'CH down zaps to the next channel');
-    key(w, K.L); ok(v._playing === true, 'Left only shows the strip');
+    key(w, K.U); ok($(w, '.etv-dock'), 'Up opens the guide dock');
+    key(w, K.D); ok(/體育3台/.test(txt($(w, '.etv-dock .etv-blk.etv-focus').closest('.etv-grow').querySelector('.etv-chname'))), 'Down moves through the dock');
+    key(w, K.BACK); ok(!$(w, '.etv-dock') && w.navs.length === 0, 'Back closes the dock and keeps watching');
+    key(w, K.DOWN || 40); ok($(w, '.etv-dock'), 'Down also opens the dock'); key(w, K.BACK);
+    key(w, K.RED); ok($(w, '.etv-dock'), 'Red opens the dock too'); key(w, K.R); ok(w.navs.pop() === '/channel/play/110/6' && !$(w, '.etv-dock'), 'Right in the dock changes channel');
     key(w, K.PP); ok(v._playing === false, 'Play/Pause pauses'); key(w, K.PP);
     key(w, K.YELLOW); ok(/CATCH-UP/.test(txt($(w, '.etv-list h2'))) && $$(w, '.etv-list .etv-item').length === 3, 'Yellow opens catch-up from ELTA\'s schedule');
     ok(/2026-12-30/.test(txt($(w, '.etv-list h2'))), 'catch-up shows the schedule date');
@@ -244,19 +265,56 @@ const chStore = JSON.stringify({ at: NOW, list: CH.map(([path, name]) => ({ path
     key(w, K.R); key(w, K.OK); ok(w.navs.pop() === '/member/login', 'Sign in tile opens sign-in');
   }
 
-  // ---------- Sign in ----------
+  // ---------- Sign in (ELTA's real layout: header search box first, no <form>) ----------
   {
-    const w = page('https://eltaott.tv/member/login', '<form id="f" onsubmit="return false"><input name="account" type="text" data-r="0,0,200,40"><input name="pwd" type="password" data-r="0,50,200,40"><button type="submit" data-r="0,100,200,40">登入</button></form>');
-    await ready(w); const d = w.document; let sent = null;
-    d.getElementById('f').addEventListener('submit', e => { e.preventDefault(); sent = { a: d.querySelector('[name=account]').value, p: d.querySelector('[name=pwd]').value }; });
+    const eltaLogin = `<header><input type="text" data-r="0,0,200,40"><button data-r="210,0,40,40"></button>
+      <a href="/member/login">登入</a> | <a href="/member/signin">註冊</a></header>
+      <div class="login"><ul><li><a href="/member/login">登入</a></li><li><a href="/member/signin">註冊</a></li></ul>
+        <div><p>使用ELTA.TV會員登入</p><div>
+          <input type="text" name="account" placeholder="帳號(email)" data-r="0,100,200,40"><p>例如：sample@elta.com.tw</p>
+          <input type="password" name="pwd" placeholder="密碼" data-r="0,150,200,40">
+          <label><input type="checkbox"> 記住帳號</label>
+          <button id="go" data-r="0,200,200,40">登入</button>
+          <div><a href="/member/forget_password">忘記密碼</a></div>
+          <div>或<button>使用Google帳號登入</button></div></div></div></div>
+      <div id="err" class="swal2-popup" style="display:none"></div>`;
+    const w = page('https://eltaott.tv/member/login', eltaLogin);
+    await ready(w); const d = w.document; let sent = null, searched = false;
+    d.getElementById('go').addEventListener('click', () => {
+      sent = { a: d.querySelector('[name=account]').value, p: d.querySelector('[name=pwd]').value };
+      const e = d.getElementById('err'); e.textContent = '帳號或密碼錯誤'; e.style.display = 'block';
+    });
+    d.querySelector('header button').addEventListener('click', () => { searched = true; });
+    ok($(w, '.etv-signhint') && /Not signed in/.test(txt($(w, '.etv-signhint'))), 'signed-out state shown in the top bar');
     const ours = $$(w, '#etv-app input');
     ok(ours.length === 2 && $(w, '#etv-app .etv-focus') === ours[0], 'our sign-in form, focus on Email');
     key(w, K.OK); ok(d.activeElement === ours[0], 'OK on Email opens typing');
-    ours[0].value = 'me@example.com'; key(w, K.OK); ok($(w, '#etv-app .etv-focus') === ours[1], 'Enter after typing moves to Password');
-    ours[1].value = 'test-only'; key(w, K.D); key(w, K.OK);
-    ok(sent && sent.a === 'me@example.com' && sent.p === 'test-only', 'our form fills ELTA\'s fields and submits');
+    const before = w.navs.length;
+    key(w, K.L); key(w, K.R); key(w, K.D); key(w, K.U); key(w, K.OK); key(w, 49);
+    ok(d.activeElement === ours[0] && w.navs.length === before, 'while typing, arrows, OK and digits all go to the TV keyboard');
+    const ev = new w.KeyboardEvent('keydown', { keyCode: 39, bubbles: true, cancelable: true }); w.dispatchEvent(ev);
+    ok(!ev.defaultPrevented, 'keys are not blocked while the keyboard is up');
+    ours[0].value = 'me@example.com'; key(w, K.DONE);
+    ok(d.activeElement !== ours[0] && $(w, '#etv-app .etv-focus') === ours[1], 'keyboard Done moves on to Password');
+    key(w, K.BACK); ok(w.navs.length === before && $(w, '#etv-app .etv-form'), 'a Back right after typing does not leave the sign-in screen');
+    key(w, K.OK); ours[1].value = 'test-only'; key(w, K.BACK);
+    ok(d.activeElement !== ours[1] && w.navs.length === before, 'Back while typing only closes the keyboard');
+    key(w, K.D); key(w, K.OK);
+    ok(sent && sent.a === 'me@example.com' && sent.p === 'test-only', 'fills ELTA\'s account and password fields and presses its 登入');
+    ok(!searched && d.querySelector('header input').value === '', 'header search box and button left alone');
     ok(ours[1].value === '', 'password cleared from our screen');
-    key(w, K.BACK); ok(w.navs.pop() === '/channel/', 'Back on sign-in goes to the guide');
+    await sleep(80); ok(/帳號或密碼錯誤/.test(txt($(w, '.etv-form .etv-msg'))), 'ELTA\'s error message is shown on our screen');
+  }
+
+  // ---------- ELTA's own sign-in page (Blue): closing the keyboard doesn't leave it ----------
+  {
+    const w = page('https://eltaott.tv/member/login', '<div><input type="text" name="account" data-r="0,100,200,40"><input type="password" name="pwd" data-r="0,150,200,40"><button data-r="0,200,200,40">登入</button></div>');
+    await ready(w); const d = w.document;
+    key(w, K.BLUE); ok(!$(w, '#etv-app') && $(w, '#etv-badge'), 'Blue shows ELTA\'s own sign-in page');
+    const pw = d.querySelector('[name=pwd]'); pw.focus();
+    key(w, K.DONE); ok(d.activeElement !== pw && $(w, '#etv-badge'), 'keyboard Done closes the keyboard and stays on ELTA\'s page');
+    key(w, K.BACK); ok($(w, '#etv-badge') && !$(w, '#etv-app'), 'a Back right after typing stays on ELTA\'s page');
+    await sleep(1600); key(w, K.BACK); ok($(w, '#etv-app'), 'a later Back returns to myELTA');
   }
 
   console.log(failures ? failures + ' FAILED' : 'ALL PASSED');

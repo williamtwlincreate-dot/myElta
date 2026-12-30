@@ -98,8 +98,18 @@
       ht.appendChild(btns);
     } else {
       ht.appendChild(el('div', 'etv-label', 'REPLAYS'));
-      ht.appendChild(el('div', 'etv-title', d.failed ? '重播清單讀不到' : '讀取重播清單…'));
-      ht.appendChild(el('div', 'etv-meta', d.failed ? 'Couldn\'t load ELTA\'s replay lists. Press OK to try again.' : 'Loading ELTA\'s replay lists'));
+      if (!d.failed) {
+        ht.appendChild(el('div', 'etv-title', '讀取重播清單…'));
+        ht.appendChild(el('div', 'etv-meta', 'Loading ELTA\'s replay lists'));
+      } else if (state.signedIn === false) {
+        ht.appendChild(el('div', 'etv-title', '請先登入'));
+        ht.appendChild(el('div', 'etv-meta', '你還沒登入 ELTA。按 ▲ 到「登入 Sign in」，登入後回來按 OK。'));
+        ht.appendChild(el('div', 'etv-meta', 'You\'re not signed in. Go up to Sign in, then come back and press OK.'));
+      } else {
+        ht.appendChild(el('div', 'etv-title', '重播清單讀不到'));
+        ht.appendChild(el('div', 'etv-meta', 'Couldn\'t load ELTA\'s replay lists. Press OK to try again.'));
+      }
+      if (d.failed) { ht.appendChild(el('div', 'etv-why', 'myELTA ' + window.__eltaTv.version + ' · ' + (d.why || '?'))); }
     }
     app.appendChild(ht);
 
@@ -124,7 +134,7 @@
       });
       full.appendChild(t1);
     } else {
-      full.appendChild(el('div', 'etv-msgrow', d.failed ? '讀不到 Couldn\'t load' : '讀取中 Loading…'));
+      full.appendChild(el('div', 'etv-msgrow', !d.failed ? '讀取中 Loading…' : (state.signedIn === false ? '請先登入 Sign in first' : '讀不到 Couldn\'t load')));
     }
     stack.appendChild(full);
 
@@ -138,7 +148,7 @@
       var top = /第(\d+)輪/.exec(x.v.title);
       t2.appendChild(card('', top ? 'R' + top[1] : (pm.date || ''), trim(x.v.title.replace(/^\d{1,2}\/\d{1,2}\s*/, '')), x.sec.short, '', focusRow === R_HL && col(R_HL) === i));
     });
-    hl.appendChild(hv.length ? t2 : el('div', 'etv-msgrow', d.sections ? '沒有精華 No highlights listed' : '讀取中 Loading…'));
+    hl.appendChild(hv.length ? t2 : el('div', 'etv-msgrow', d.sections ? '沒有精華 No highlights listed' : (d.failed ? '—' : '讀取中 Loading…')));
     stack.appendChild(hl);
 
     // Catch-up on the sports channels
@@ -169,7 +179,7 @@
     stack.appendChild(mt);
     app.appendChild(stack);
 
-    footer(app, [['OK', '播放 Play'], ['◀ ▶', '瀏覽 Browse'], ['▲ ▼', '分類 Rows'], ['Back', '指南 Guide']]);
+    footer(app, [['OK', '播放 Play'], ['◀ ▶', '瀏覽 Browse'], ['▲ ▼', '分類 Rows'], ['Back', '直播 LIVE']]);
     if (state.panel && state.panel.kind === 'versions') { drawVersions(); }
     if (!keepFocus) { loadAllReplays(); }
   }
@@ -179,8 +189,8 @@
   function loadAllReplays() {
     var d = repData();
     d.failed = false;
-    loadReplays(function (data) {
-      if (!data) { d.failed = true; repaintReplays(); return; }
+    loadReplays(function (data, why) {
+      if (!data) { d.failed = true; d.why = why; repaintReplays(); return; }
       d.sections = data.sections;
       if (state.r.league >= leagues().length) { state.r.league = 0; }
       repaintReplays();

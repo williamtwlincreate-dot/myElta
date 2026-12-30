@@ -263,7 +263,7 @@
     var dock = el('div', 'etv-dock');
     var head = el('div', 'etv-dockhead');
     head.appendChild(el('span', 'etv-label', 'CHANNELS'));
-    head.appendChild(el('span', 'etv-label etv-off', '黃鍵 回看 YELLOW CATCH-UP'));
+    head.appendChild(el('span', 'etv-label etv-off', '◀ ▶ 換台 CHANNEL   黃鍵 回看 YELLOW CATCH-UP'));
     var c = el('div', 'etv-clock etv-n', clock());
     head.appendChild(c);
     dock.appendChild(head);
@@ -286,7 +286,8 @@
     else if (code === K.DOWN) { p.index = (p.index + 1) % n; drawDock(); }
     else if (code === K.ENTER) { var ch = p.rows[p.index].ch; closePanel(); playChannel(ch); }
     else if (code === K.YELLOW) { closePanel(); openCatchup(); }
-    else if (code === K.BACK || code === K.ESC || code === K.LEFT || code === K.RED) { closePanel(); }
+    else if (code === K.LEFT || code === K.RIGHT) { closePanel(); zap(code === K.LEFT ? -1 : 1); }
+    else if (code === K.BACK || code === K.ESC || code === K.RED) { closePanel(); }
     return true;
   }
 
