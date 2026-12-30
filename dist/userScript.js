@@ -1,0 +1,1990 @@
+/*
+ * myELTA 3.0 (TizenBrew site module for Samsung Tizen TVs)
+ * Unofficial personal viewer. Not made by or affiliated with ELTA.
+ *
+ * Injected into https://eltaott.tv/ on every page load. It hides ELTA's own
+ * website and draws its own TV screens on top:
+ *   - Guide: tonight's featured match, then a timeline of channels (now / next).
+ *   - Replays: full matches per league, highlights, 2-day catch-up and My team.
+ *     Sections are read from ELTA each time, so new leagues and cups show up.
+ *   - Player: ELTA's video full screen with this module's own overlays.
+ *   - Sign in: the module's own form, which fills in ELTA's sign-in form.
+ * Blue shows ELTA's real page for the rare fix only it can do (Back returns).
+ *
+ * Written in ES5 so it runs on older Tizen web engines.
+ */
+(function () {
+  'use strict';
+  if (window.__eltaTv) { return; }
+  try { if (window.self !== window.top) { return; } } catch (e) { return; } // top page only
+  window.__eltaTv = { version: '3.0.0' };
+
+  var K = {
+    LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
+    BACK: 10009, ESC: 27,
+    PLAYPAUSE: 10252, PLAY: 415, PAUSE: 19, STOP: 413, FF: 417, RW: 412,
+    CH_UP: 427, CH_DOWN: 428,
+    RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406
+  };
+  var HOME_PATH = '/channel/';
+  var PLAY_PATH = /\/channel\/play\/\d+\/\d+/;
+  var VOD_PATH = /\/(sports|drama|world)\/play\/\d+\/\d+\/\d+|\/activity_area_[^\/]+\/vod\/[^\/]+\/\d+\/\d+/;
+  var LOGIN_PATH = /\/member\/(login|signin)/;
+  var SPORTS = /體育|MAX|sport/i;
+  var CATCHUP_CH = /體育\s*\d+\s*台|體育\s*MAX\s*\d+\s*台/;
+  var FOOTBALL = /英超|西甲|德甲|義甲|意甲|法甲|歐冠|歐霸|歐會|蘇超|足總盃|聯賽盃|歐國聯|世界盃|歐青|超級盃|社區盾|荷甲|葡超|UEFA|FIFA/;
+  var FALLBACK_CHANNELS = [
+    { path: '/channel/play/101/1', name: '體育1台' },
+    { path: '/channel/play/105/5', name: '體育2台' },
+    { path: '/channel/play/110/6', name: '體育3台' },
+    { path: '/channel/play/115/92', name: '體育4台' },
+    { path: '/channel/play/102/3', name: '影劇台' },
+    { path: '/channel/play/103/2', name: '綜合台' },
+    { path: '/channel/play/104/4', name: '寵物運動台' }
+  ];
+  var START_TIMEOUT_MS = window.__etvTestStartTimeout || 25000; // how long to wait for the video
+  var FRESH_MS = 5 * 60 * 1000;                                  // lists are re-read after this
+  var GUIDE_ROWS = 5;
+  var VOLT = '#C6FF00';
+
+  var state = {
+    mode: null,          // 'home' | 'replays' | 'player' | 'vod' | 'signin' | 'team' | 'page'
+    app: null,           // our root element
+    focused: null,       // focused element in form screens, or in page mode
+    panel: null,         // overlay list in the player or replays
+    playing: false,
+    watchSaved: [],
+    needsOk: false,
+    infoTimer: null,
+    toastTimer: null,
+    digits: '',
+    digitTimer: null,
+    startTimer: null,
+    poll: null,
+    guide: null,         // { rows:[...], featured:{...} }
+    g: { zone: 'grid', tab: 0, row: 0, col: 0, top: 0 },
+    r: { zone: 'rows', tab: 1, row: 0, cols: {}, league: 0 },
+    rep: null            // replays data
+  };
+
+  /* ---------- helpers ---------- */
+
+  function toArray(list) { return Array.prototype.slice.call(list || []); }
+  function path() { return window.location.pathname; }
+  function isPlayPage() { return PLAY_PATH.test(path()); }
+  function isVodPage() { return VOD_PATH.test(path()); }
+  function isLoginPage() { return LOGIN_PATH.test(path()); }
+  function playPathOf(href) { var m = PLAY_PATH.exec(href || ''); return m ? m[0] : null; }
+  function go(url) {
+    if (typeof window.__etvTestNavigate === 'function') { window.__etvTestNavigate(url); return; } // tests only
+    window.location.href = url;
+  }
+  function trim(s) { return (s || '').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, ''); }
+
+  function store(key, value) {
+    try {
+      if (value === undefined) { return JSON.parse(window.localStorage.getItem('etv.' + key)); }
+      window.localStorage.setItem('etv.' + key, JSON.stringify(value));
+    } catch (e) { return null; }
+    return value;
+  }
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) { n.className = cls; }
+    if (text !== undefined && text !== null) { n.textContent = text; }
+    return n;
+  }
+
+  function rectOf(n) {
+    var r = n.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom,
+      width: r.width, height: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+  }
+
+  function isVisible(n) {
+    if (!n || !n.getBoundingClientRect || n.disabled) { return false; }
+    var r = n.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) { return false; }
+    var cs = window.getComputedStyle(n);
+    return !(cs.visibility === 'hidden' || cs.display === 'none' || parseFloat(cs.opacity) === 0 || n.type === 'hidden');
+  }
+
+  function isTextInput(n) {
+    if (!n || !n.tagName) { return false; }
+    var t = n.tagName.toLowerCase();
+    if (t === 'textarea') { return true; }
+    if (t !== 'input') { return false; }
+    return ['text', 'email', 'password', 'search', 'tel', 'number', 'url'].indexOf((n.type || 'text').toLowerCase()) !== -1;
+  }
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function now() { return typeof window.__etvTestNow === 'number' ? window.__etvTestNow : Date.now(); }
+  function clock(t) { var d = new Date(t || now()); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  function dateLine() {
+    var d = new Date(now());
+    var wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
+    var mo = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()];
+    return wd + ' ' + d.getDate() + ' ' + mo;
+  }
+
+  // "21:30" today, near now: a time more than 12 hours ahead is taken as yesterday's.
+  function timeToday(hhmm) {
+    var m = /(\d{1,2}):(\d{2})/.exec(hhmm || '');
+    if (!m) { return null; }
+    var d = new Date(now());
+    d.setHours(parseInt(m[1], 10), parseInt(m[2], 10), 0, 0);
+    var t = d.getTime();
+    if (t - now() > 12 * 3600 * 1000) { t -= 24 * 3600 * 1000; }
+    if (now() - t > 12 * 3600 * 1000) { t += 24 * 3600 * 1000; }
+    return t;
+  }
+
+  // GET a page of ELTA's own site and parse it. Calls back (doc or null).
+  function fetchDoc(url, done) {
+    var xhr;
+    try { xhr = new XMLHttpRequest(); xhr.open('GET', url, true); } catch (e) { done(null); return; }
+    xhr.timeout = 15000;
+    xhr.onload = function () {
+      var doc = null;
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try { doc = new DOMParser().parseFromString(xhr.responseText, 'text/html'); } catch (e) { doc = null; }
+      }
+      done(doc);
+    };
+    xhr.onerror = xhr.ontimeout = function () { done(null); };
+    xhr.send();
+  }
+
+  // Cache that's re-read after a few minutes, so lists always reflect ELTA now.
+  function cached(key, maxAge) {
+    var c = store(key);
+    return c && c.at && (now() - c.at) < maxAge ? c.data : null;
+  }
+  function keep(key, data) { store(key, { at: now(), data: data }); return data; }
+
+  /* ---------- styles ---------- */
+
+  function addStyles() {
+    if (document.getElementById('etv-style')) { return; }
+    var FONT = 'https://cdn.jsdelivr.net/npm/@fontsource/barlow-condensed@5/files/barlow-condensed-latin-800-normal.woff2';
+    var css = [
+      '@font-face{font-family:"EtvNum";font-weight:800;src:url(' + FONT + ') format("woff2");}',
+      // Hide ELTA's page. Only our screens and the playing video are visible.
+      'html.etv-on,html.etv-on body{background:#000 !important;overflow:hidden !important;}',
+      'html.etv-on body *{visibility:hidden !important;}',
+      'html.etv-on #etv-app,html.etv-on #etv-app *{visibility:visible !important;}',
+      'html.etv-on video.etv-full{visibility:visible !important;}',
+      'video.etv-full{position:fixed !important;left:0 !important;top:0 !important;width:100vw !important;',
+      'height:100vh !important;max-width:none !important;max-height:none !important;margin:0 !important;',
+      'z-index:2147483640 !important;background:#000 !important;object-fit:contain !important;}',
+
+      '#etv-app{position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:2147483645;overflow:hidden;',
+      'font-family:"Noto Sans TC","SamsungOne","Samsung One",sans-serif;color:#fff;}',
+      '#etv-app *{box-sizing:border-box;}',
+      '#etv-app.etv-solid{background:#000;}',
+      '#etv-app.etv-clear{background:transparent;pointer-events:none;}',
+      '.etv-n{font-family:"EtvNum","Roboto Condensed","Arial Narrow",sans-serif;font-weight:800;letter-spacing:0;}',
+      '.etv-grey{color:#8a8a8a;}',
+
+      // Top bar
+      '.etv-top{position:absolute;left:120px;right:120px;top:52px;height:70px;display:flex;align-items:center;z-index:5;}',
+      '.etv-brand{font-family:"EtvNum",sans-serif;font-size:40px;font-weight:800;letter-spacing:1px;margin-right:110px;}',
+      '.etv-brand b{color:' + VOLT + ';}',
+      '.etv-tab{font-size:28px;font-weight:500;color:#8a8a8a;margin-right:56px;padding:8px 0;border-bottom:5px solid transparent;}',
+      '.etv-tab.etv-cur{color:#fff;font-weight:700;border-bottom-color:' + VOLT + ';}',
+      '.etv-tab.etv-focus{color:#000;background:' + VOLT + ';border-radius:12px;padding:8px 18px;margin-left:-18px;margin-right:38px;border-bottom-color:transparent;}',
+      '.etv-date{margin-left:auto;font-size:26px;color:#8a8a8a;margin-right:20px;}',
+      '.etv-clock{font-size:48px;}',
+
+      // Featured match (scoreboard panel)
+      '.etv-feature{position:absolute;left:120px;right:120px;top:160px;height:290px;border-radius:28px;',
+      'background:#141414;border:1.5px solid #343434;overflow:hidden;}',
+      '.etv-feature .etv-kick-sep{position:absolute;right:640px;top:40px;bottom:40px;width:2px;background:#343434;}',
+      '.etv-label{font-size:24px;font-weight:700;letter-spacing:3px;color:' + VOLT + ';}',
+      '.etv-feature .etv-label{position:absolute;left:48px;top:44px;}',
+      '.etv-feature .etv-title{position:absolute;left:48px;top:86px;right:700px;font-size:76px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.etv-feature .etv-meta{position:absolute;left:48px;top:184px;font-size:28px;color:#bebebe;}',
+      '.etv-feature .etv-prog{position:absolute;left:48px;top:236px;width:440px;height:6px;border-radius:3px;background:rgba(255,255,255,.18);}',
+      '.etv-feature .etv-prog i{display:block;height:6px;border-radius:3px;background:' + VOLT + ';}',
+      '.etv-feature .etv-livel{position:absolute;left:510px;top:224px;}',
+      '.etv-feature .etv-kicklbl{position:absolute;right:520px;top:52px;font-size:22px;font-weight:700;letter-spacing:3px;color:#8a8a8a;}',
+      '.etv-feature .etv-chl{position:absolute;right:48px;top:52px;font-size:22px;font-weight:700;letter-spacing:3px;color:#8a8a8a;}',
+      '.etv-feature .etv-kick{position:absolute;right:120px;top:52px;font-size:190px;line-height:1;}',
+      '.etv-feature.etv-focus{background:' + VOLT + ';border-color:' + VOLT + ';color:#000;}',
+      '.etv-feature.etv-focus .etv-label,.etv-feature.etv-focus .etv-meta,.etv-feature.etv-focus .etv-kicklbl,.etv-feature.etv-focus .etv-chl{color:#2e3a00;}',
+      '.etv-feature.etv-focus .etv-prog{background:rgba(0,0,0,.18);} .etv-feature.etv-focus .etv-prog i{background:#000;}',
+      '.etv-feature.etv-focus .etv-kick-sep{background:rgba(0,0,0,.2);}',
+      '.etv-live{font-size:20px;font-weight:700;letter-spacing:2px;color:' + VOLT + ';white-space:nowrap;}',
+      '.etv-live:before{content:"";display:inline-block;width:14px;height:14px;border-radius:7px;background:currentColor;margin-right:8px;vertical-align:0;}',
+      '.etv-focus .etv-live{color:#000;}',
+
+      // Guide timeline
+      '.etv-guide{position:absolute;left:120px;right:120px;top:500px;height:500px;}',
+      '.etv-ruler{position:absolute;left:260px;right:0;top:0;height:40px;}',
+      '.etv-ruler span{position:absolute;top:0;font-size:26px;color:#8a8a8a;padding-left:8px;border-left:1.5px solid rgba(255,255,255,.08);height:500px;}',
+      '.etv-nowpill{position:absolute;top:-6px;width:84px;margin-left:-42px;height:40px;border-radius:20px;background:' + VOLT + ';color:#000;font-size:28px;text-align:center;line-height:40px;z-index:3;}',
+      '.etv-nowline{position:absolute;top:34px;width:3px;margin-left:-1.5px;bottom:0;background:' + VOLT + ';z-index:1;}',
+      '.etv-rows{position:absolute;left:0;right:0;top:48px;bottom:0;}',
+      '.etv-grow{position:relative;height:88px;}',
+      '.etv-chnum{position:absolute;left:0;top:10px;font-size:60px;line-height:60px;color:#fff;}',
+      '.etv-grow.etv-quiet .etv-chnum{color:#8a8a8a;}',
+      '.etv-grow.etv-onrow .etv-chnum{color:' + VOLT + ';}',
+      '.etv-chname{position:absolute;left:76px;top:26px;width:180px;font-size:24px;font-weight:700;color:#bebebe;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.etv-blk{position:absolute;top:0;height:76px;border-radius:14px;background:#141414;padding:10px 24px;overflow:hidden;z-index:2;}',
+      '.etv-blk.etv-now{background:#1a1a1a;}',
+      '.etv-blk.etv-now.etv-islive:before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:5px;border-radius:2px;background:' + VOLT + ';}',
+      '.etv-blk b{display:block;font-size:28px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:110px;}',
+      '.etv-blk small{display:block;font-size:21px;color:#8a8a8a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.etv-blk .etv-live{position:absolute;right:20px;top:14px;}',
+      '.etv-blk.etv-next b{font-size:24px;font-weight:600;color:#8a8a8a;padding-right:0;margin-top:10px;}',
+      '.etv-blk.etv-focus{background:' + VOLT + ';color:#000;box-shadow:0 0 40px rgba(198,255,0,.35);}',
+      '.etv-blk.etv-focus small,.etv-blk.etv-focus.etv-next b{color:#2e3a00;}',
+      '.etv-blk.etv-focus:before{display:none;}',
+
+      // Footer hints
+      '.etv-foot{position:absolute;left:120px;right:120px;bottom:30px;font-size:24px;color:#8a8a8a;z-index:5;}',
+      '.etv-foot span{margin-right:40px;}',
+      '.etv-foot kbd{display:inline-block;font:700 20px sans-serif;color:#fff;background:#222;border-radius:20px;padding:6px 16px;margin-right:12px;}',
+
+      // Replays (Floodlight)
+      '.etv-hero{position:absolute;left:0;top:0;width:100%;height:640px;',
+      'background:radial-gradient(ellipse 60% 70% at 62% 0%,rgba(235,240,236,.28),rgba(0,0,0,0) 70%),',
+      'repeating-linear-gradient(100deg,#0c0f0d 0,#0c0f0d 60px,#111612 60px,#111612 120px);}',
+      '.etv-hero:after{content:"";position:absolute;left:0;right:0;top:0;bottom:0;',
+      'background:linear-gradient(90deg,#000 0%,rgba(0,0,0,.85) 35%,rgba(0,0,0,0) 70%),linear-gradient(180deg,rgba(0,0,0,0) 40%,#000 100%);}',
+      '.etv-herotext{position:absolute;left:120px;top:190px;right:120px;z-index:2;}',
+      '.etv-herotext .etv-title{font-size:90px;font-weight:900;line-height:1.15;margin:14px 0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:1300px;}',
+      '.etv-herotext .etv-meta{font-size:30px;color:#bebebe;}',
+      '.etv-chips{margin-top:22px;}',
+      '.etv-chip{display:inline-block;font-size:20px;font-weight:600;color:#bebebe;border:2px solid rgba(255,255,255,.25);border-radius:19px;padding:4px 16px;margin-right:10px;}',
+      '.etv-btns{margin-top:30px;}',
+      '.etv-btn2{display:inline-block;height:64px;line-height:64px;border-radius:32px;padding:0 34px;font-size:28px;font-weight:600;margin-right:20px;background:rgba(80,80,80,.55);color:#fff;}',
+      '.etv-btn2.etv-primary{background:#fff;color:#000;}',
+      '.etv-btn2.etv-focus{background:' + VOLT + ';color:#000;box-shadow:0 0 40px rgba(198,255,0,.4);}',
+      '.etv-stack{position:absolute;left:0;right:0;top:590px;transition:transform .2s;z-index:3;}',
+      '.etv-rrow{height:330px;padding-left:120px;}',
+      '.etv-rhead{height:52px;font-size:30px;font-weight:700;white-space:nowrap;}',
+      '.etv-rhead .etv-lg{font-size:26px;font-weight:500;color:#8a8a8a;margin-left:26px;}',
+      '.etv-rhead .etv-lg.etv-cur{color:' + VOLT + ';font-weight:700;}',
+      '.etv-rhead .etv-lg.etv-focus{color:#000;background:' + VOLT + ';border-radius:10px;padding:2px 12px;}',
+      '.etv-rhead .etv-hint{font-size:22px;font-weight:500;color:#8a8a8a;margin-left:26px;}',
+      '.etv-track{white-space:nowrap;transition:transform .2s;}',
+      '.etv-card{position:relative;display:inline-block;vertical-align:top;width:380px;height:214px;margin-right:34px;border-radius:20px;',
+      'background:radial-gradient(ellipse 80% 60% at 70% 0%,rgba(235,240,236,.20),rgba(0,0,0,0) 70%),',
+      'repeating-linear-gradient(100deg,#0d110e 0,#0d110e 30px,#121813 30px,#121813 60px);overflow:hidden;white-space:normal;}',
+      '.etv-card:after{content:"";position:absolute;left:0;right:0;bottom:0;height:70%;background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.88));}',
+      '.etv-card .etv-top1{position:absolute;left:24px;top:14px;font-size:56px;line-height:60px;z-index:1;}',
+      '.etv-card .etv-badge2{position:absolute;right:24px;top:24px;font-size:20px;font-weight:700;letter-spacing:1.5px;color:' + VOLT + ';z-index:1;}',
+      '.etv-card .etv-big{position:absolute;left:24px;right:24px;bottom:50px;font-size:30px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:1;}',
+      '.etv-card .etv-sub{position:absolute;left:24px;right:24px;bottom:16px;font-size:22px;color:#bebebe;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:1;}',
+      '.etv-card.etv-plain{background:#141414;border:1.5px solid #343434;}',
+      '.etv-card.etv-plain:after{display:none;}',
+      '.etv-card.etv-focus{background:' + VOLT + ';color:#000;box-shadow:0 0 44px rgba(198,255,0,.4);border-color:' + VOLT + ';}',
+      '.etv-card.etv-focus:after{display:none;}',
+      '.etv-card.etv-focus .etv-sub,.etv-card.etv-focus .etv-badge2{color:#2e3a00;}',
+      '.etv-msgrow{font-size:26px;color:#8a8a8a;padding-top:60px;}',
+
+      // Player overlays
+      '.etv-strip{position:absolute;left:60px;top:56px;height:76px;padding:0 28px 0 24px;border-radius:18px;background:rgba(0,0,0,.82);',
+      'display:flex;align-items:center;transition:opacity .4s;}',
+      '.etv-strip .etv-n{font-size:52px;color:' + VOLT + ';margin-right:22px;}',
+      '.etv-strip b{display:block;font-size:28px;font-weight:800;max-width:900px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.etv-strip small{display:block;font-size:18px;}',
+      '.etv-hide{opacity:0 !important;}',
+      '.etv-center{position:absolute;left:0;right:0;top:40%;text-align:center;}',
+      '.etv-center .etv-big{font-size:52px;font-weight:800;}',
+      '.etv-center .etv-small2{font-size:28px;color:#bebebe;margin-top:14px;}',
+      '.etv-dock{position:absolute;left:60px;right:60px;bottom:60px;height:430px;border-radius:36px;',
+      'background:rgba(8,8,8,.9);border:2px solid rgba(255,255,255,.12);pointer-events:auto;}',
+      '.etv-dock .etv-dockhead{position:absolute;left:50px;right:50px;top:30px;}',
+      '.etv-dock .etv-dockhead .etv-label{margin-right:40px;}',
+      '.etv-dock .etv-dockhead .etv-off{color:#8a8a8a;}',
+      '.etv-dock .etv-dockhead .etv-clock{position:absolute;right:0;top:-10px;}',
+      '.etv-dock .etv-guide{left:50px;right:50px;top:126px;height:290px;}',
+      '.etv-list{position:absolute;right:60px;top:60px;bottom:60px;width:760px;border-radius:32px;background:rgba(8,8,8,.94);',
+      'border:2px solid rgba(255,255,255,.12);padding:36px 0;pointer-events:auto;overflow:hidden;}',
+      '.etv-list h2{font-size:24px;font-weight:700;letter-spacing:3px;color:' + VOLT + ';margin:0 40px 18px;}',
+      '.etv-list h2 small{color:#8a8a8a;font-size:22px;letter-spacing:0;margin-left:16px;}',
+      '.etv-list .etv-item{position:relative;font-size:30px;font-weight:700;padding:16px 40px 16px 150px;margin:0 16px;border-radius:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.etv-list .etv-item i{position:absolute;left:40px;top:10px;font-style:normal;font-size:40px;color:#8a8a8a;}',
+      '.etv-list .etv-item.etv-focus{background:' + VOLT + ';color:#000;}',
+      '.etv-list .etv-item.etv-focus i{color:#000;}',
+      '.etv-list .etv-empty{font-size:26px;color:#8a8a8a;margin:20px 40px;white-space:normal;}',
+      '.etv-digits{position:absolute;top:50px;right:80px;font-size:96px;color:#000;background:' + VOLT + ';padding:0 30px;border-radius:16px;}',
+
+      // Forms (sign in, team)
+      '.etv-form{position:absolute;left:50%;top:50%;width:820px;margin-left:-410px;margin-top:-300px;',
+      'background:#141414;border-radius:28px;padding:48px 56px;border:1.5px solid #343434;}',
+      '.etv-form h1{font-size:44px;margin:0 0 8px;}',
+      '.etv-form p{font-size:24px;color:#bebebe;margin:0 0 30px;}',
+      '.etv-form input{display:block;width:100%;height:84px;font-size:34px;border-radius:14px;border:3px solid #343434;',
+      'background:#000;color:#fff;padding:0 24px;margin-bottom:22px;outline:none;}',
+      '.etv-form input.etv-focus{border-color:' + VOLT + ';}',
+      '.etv-form .etv-btn{height:84px;border-radius:42px;background:#fff;color:#000;font-size:32px;font-weight:700;',
+      'display:flex;align-items:center;justify-content:center;margin-bottom:18px;}',
+      '.etv-form .etv-btn.etv-ghost{background:transparent;color:#bebebe;font-size:26px;font-weight:600;height:64px;}',
+      '.etv-form .etv-btn.etv-focus{background:' + VOLT + ';color:#000;}',
+      '.etv-form .etv-msg{font-size:26px;color:' + VOLT + ';min-height:34px;}',
+      '.etv-tiles{text-align:center;margin-top:50px;}',
+      '.etv-tile{display:inline-block;width:322px;height:110px;margin:0 11px;border-radius:20px;background:#141414;border:1.5px solid #343434;',
+      'padding:20px 24px;text-align:left;vertical-align:top;}',
+      '.etv-tile .etv-name{font-size:32px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.etv-tile .etv-sub{font-size:20px;color:#8a8a8a;}',
+      '.etv-tile.etv-focus{background:' + VOLT + ';color:#000;border-color:' + VOLT + ';}',
+      '.etv-tile.etv-focus .etv-sub{color:#2e3a00;}',
+
+      '#etv-toast{position:fixed;left:50%;top:60px;transform:translateX(-50%);z-index:2147483647;',
+      'background:rgba(0,0,0,.9);color:#fff;font:600 30px/1.4 sans-serif;padding:14px 32px;border:2px solid ' + VOLT + ';',
+      'border-radius:14px;pointer-events:none;transition:opacity .3s;visibility:visible !important;}',
+      // Page mode (Blue): ELTA's own page with a focus box
+      '.etv-pagefocus{outline:5px solid ' + VOLT + ' !important;outline-offset:3px !important;}',
+      '#etv-badge{position:fixed;right:30px;top:30px;z-index:2147483647;background:' + VOLT + ';color:#000;',
+      'font:700 24px sans-serif;padding:8px 18px;border-radius:10px;}'
+    ].join('');
+    var s = document.createElement('style');
+    s.id = 'etv-style';
+    s.appendChild(document.createTextNode(css));
+    (document.head || document.documentElement).appendChild(s);
+  }
+
+  function toast(text, ms) {
+    var t = document.getElementById('etv-toast');
+    if (!t) { t = el('div'); t.id = 'etv-toast'; document.body.appendChild(t); }
+    t.textContent = text;
+    t.style.opacity = '1';
+    if (state.toastTimer) { clearTimeout(state.toastTimer); }
+    state.toastTimer = setTimeout(function () { t.style.opacity = '0'; }, ms || 3000);
+  }
+
+  /* ---------- channels ---------- */
+
+  function cleanName(s) {
+    s = trim(s);
+    var m = /(體育\s*MAX\s*\d+\s*台|體育\s*\d+\s*台|[^\s]{1,8}台)/.exec(s);
+    return m ? m[1].replace(/\s+/g, '') : s.slice(0, 16);
+  }
+
+  function linkName(a) {
+    var name = '';
+    var img = a.querySelector('img[alt]');
+    if (img) { name = img.getAttribute('alt'); }
+    if (!trim(name)) {
+      // A channel link's own text, without the programme text that some lists put inside it.
+      var first = a.querySelector('span, b, strong, p');
+      name = first ? first.textContent : a.textContent;
+    }
+    return cleanName(name || a.getAttribute('title') || '');
+  }
+
+  function channelsFromDoc(doc) {
+    var seen = {}, out = [];
+    var links = toArray(doc.querySelectorAll('a[href*="/channel/play/"]'));
+    for (var i = 0; i < links.length; i++) {
+      var p = playPathOf(links[i].getAttribute('href'));
+      if (!p || seen[p]) { continue; }
+      var name = linkName(links[i]);
+      if (!name) { continue; }
+      seen[p] = true;
+      out.push({ path: p, name: name });
+    }
+    return out;
+  }
+
+  function ordered(list) {
+    var sports = [], other = [], i;
+    for (i = 0; i < list.length; i++) { (SPORTS.test(list[i].name) ? sports : other).push(list[i]); }
+    var all = sports.concat(other), out = [];
+    for (i = 0; i < all.length; i++) {
+      out.push({ path: all[i].path, name: all[i].name, num: i + 1, sport: i < sports.length });
+    }
+    return out;
+  }
+
+  function channels() {
+    var c = store('channels');
+    if (c && c.list && c.list.length) { return ordered(c.list); }
+    var here = channelsFromDoc(document);
+    return ordered(here.length >= 3 ? here : FALLBACK_CHANNELS);
+  }
+
+  function refreshChannels(done) {
+    var here = channelsFromDoc(document);
+    if (here.length >= 3) { store('channels', { at: now(), list: here }); }
+    var c = store('channels');
+    if (c && c.list && c.list.length && (now() - c.at) < 24 * 3600 * 1000) { if (done) { done(); } return; }
+    fetchDoc(HOME_PATH, function (doc) {
+      var list = doc ? channelsFromDoc(doc) : [];
+      if (list.length) { store('channels', { at: now(), list: list }); }
+      if (done) { done(); }
+    });
+  }
+
+  function findChannel(p) {
+    var list = channels();
+    for (var i = 0; i < list.length; i++) { if (list[i].path === p) { return list[i]; } }
+    return null;
+  }
+
+  function currentChannel() { return findChannel(playPathOf(path())); }
+
+  /* ---------- what's on (guide data) ---------- */
+
+  function ownTime(n) { var m = /(\d{1,2}:\d{2})/.exec(n.textContent || ''); return m ? m[1] : null; }
+
+  // ELTA's channel pages carry a strip: each card holds the channel link, then
+  // "now" and "next", each with a start time and a title.
+  function guideFromDoc(doc) {
+    var out = {};
+    var links = toArray(doc.querySelectorAll('a[href*="/channel/play/"]'));
+    for (var i = 0; i < links.length; i++) {
+      var a = links[i], p = playPathOf(a.getAttribute('href'));
+      if (!p || out[p]) { continue; }
+      var entry = null;
+      // Strip card: <card><p><a/></p><div>time<p>title</p></div><div>time<p>title</p></div></card>
+      var holder = a.parentElement;
+      if (holder && holder.tagName === 'P' && holder.parentElement) {
+        var kids = toArray(holder.parentElement.children).filter(function (k) { return k !== holder; });
+        var slots = [];
+        for (var j = 0; j < kids.length; j++) {
+          var t = ownTime(kids[j]);
+          var tp = kids[j].querySelector('p');
+          if (t && tp && trim(tp.textContent)) { slots.push({ time: t, title: trim(tp.textContent) }); }
+        }
+        if (slots.length) { entry = { now: slots[0], next: slots[1] || null }; }
+      }
+      // Channel list card: <card><a><img alt/></a></card><div><p>現正播映</p><p>title</p></div>
+      if (!entry) {
+        var box = a;
+        for (var up = 0; up < 4 && box; up++) {
+          box = box.parentElement;
+          if (box && /現正播映/.test(box.textContent)) {
+            var ps = toArray(box.querySelectorAll('p')).filter(function (x) { return !/現正播映/.test(x.textContent) && trim(x.textContent); });
+            if (ps.length) { entry = { now: { time: null, title: trim(ps[ps.length - 1].textContent) }, next: null }; }
+            break;
+          }
+        }
+      }
+      if (entry) { entry.name = linkName(a); out[p] = entry; }
+    }
+    return out;
+  }
+
+  function countKeys(o) { var n = 0; for (var k in o) { if (o.hasOwnProperty(k)) { n++; } } return n; }
+  function withTimes(o) { for (var k in o) { if (o.hasOwnProperty(k) && o[k].now && o[k].now.time) { return true; } } return false; }
+
+  // Reads what's on from ELTA: this page if it has the strip, else a channel page, else the front page.
+  function loadGuide(done) {
+    var c = cached('guide', FRESH_MS);
+    if (c) { done(c); return; }
+    var here = guideFromDoc(document);
+    if (withTimes(here)) { done(keep('guide', here)); return; }
+    var first = channels()[0];
+    fetchDoc(first ? first.path : '/channel/play/101/1', function (doc) {
+      var g = doc ? guideFromDoc(doc) : {};
+      if (withTimes(g)) { done(keep('guide', g)); return; }
+      fetchDoc('/', function (doc2) {
+        var g2 = doc2 ? guideFromDoc(doc2) : {};
+        var best = countKeys(g2) > countKeys(g) ? g2 : (countKeys(g) ? g : here);
+        done(countKeys(best) ? keep('guide', best) : {});
+      });
+    });
+  }
+
+  // "12/30 英超 艾佛頓 VS 曼城 第18輪(球員特寫視角)" -> parts. Anything unknown stays in .title.
+  function parseMatch(title) {
+    var t = trim(title).replace(/\s*(LIVE|D-LIVE|首播|今日最新)\s*$/i, '');
+    var r = { title: trim(title), date: '', league: '', home: '', away: '', round: '', version: '' };
+    var m = /^(\d{1,2}\/\d{1,2})\s+/.exec(t);
+    if (m) { r.date = m[1]; t = t.slice(m[0].length); }
+    m = /\(([^()]*)\)\s*$/.exec(t);
+    if (m) { r.version = m[1]; t = trim(t.slice(0, m.index)); }
+    var vs = /\s+VS\s+/i.exec(t);
+    if (!vs) { return r; }
+    var left = trim(t.slice(0, vs.index)), right = trim(t.slice(vs.index + vs[0].length));
+    var sp = left.split(' ');
+    if (sp.length > 1) { r.league = sp.shift(); }
+    r.home = sp.join(' ');
+    m = /\s+(第\S+|\S*決賽|\S*強|\S*賽|\d+\/\d+\s*\S*)$/.exec(right);
+    if (m) { r.round = trim(m[1]); right = trim(right.slice(0, m.index)); }
+    r.away = right;
+    return r;
+  }
+
+  function matchLine(p) { return p.home ? p.home + ' vs ' + p.away : p.title; }
+
+  // Rows for the guide, in channel order, with start/end times worked out.
+  function guideRows(g) {
+    var list = channels(), rows = [];
+    for (var i = 0; i < list.length; i++) {
+      var ch = list[i], e = g[ch.path];
+      var row = { ch: ch, now: null, next: null };
+      if (e && e.now) {
+        var s = timeToday(e.now.time);
+        var nx = e.next ? timeToday(e.next.time) : null;
+        if (s && nx && nx <= s) { nx += 24 * 3600 * 1000; }
+        row.now = { title: e.now.title, start: s, end: nx };
+        if (e.next) { row.next = { title: e.next.title, start: nx }; }
+      }
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  // Tonight's big match: a football match live now, else the next one to start.
+  function featured(rows) {
+    var i, best = null;
+    for (i = 0; i < rows.length; i++) {
+      var n = rows[i].now;
+      if (n && FOOTBALL.test(n.title) && /\sVS\s/i.test(n.title)) { best = { row: rows[i], prog: n, live: true }; break; }
+    }
+    if (!best) {
+      for (i = 0; i < rows.length; i++) {
+        var x = rows[i].next;
+        if (x && x.start && FOOTBALL.test(x.title) && /\sVS\s/i.test(x.title) && (!best || x.start < best.prog.start)) {
+          best = { row: rows[i], prog: x, live: false };
+        }
+      }
+    }
+    if (!best) {
+      for (i = 0; i < rows.length; i++) { if (rows[i].now) { best = { row: rows[i], prog: rows[i].now, live: true }; break; } }
+    }
+    return best;
+  }
+
+  /* ---------- replays data (read from ELTA each time) ---------- */
+
+  var VIDEO_LINK = /\/(\d+)\/(\d+)\/?(?:[?#].*)?$/;
+
+  function linkByText(doc, re) {
+    var as = toArray(doc.querySelectorAll('a[href]'));
+    for (var i = 0; i < as.length; i++) {
+      var h = as[i].getAttribute('href') || '';
+      if (re.test(trim(as[i].textContent)) && h.indexOf('javascript') !== 0 && h !== '#') { return h; }
+    }
+    return null;
+  }
+
+  function samePath(href) {
+    if (!href) { return null; }
+    var m = /^https?:\/\/[^\/]+(\/.*)$/.exec(href);
+    return m ? m[1] : href;
+  }
+
+  // The football video index: front page -> 足球VIP -> 賽事影音. The season slug changes,
+  // so it's found by the menu's own words, not a fixed address.
+  function findVodIndex(done) {
+    var c = cached('vodIndex', 24 * 3600 * 1000);
+    if (c) { done(c); return; }
+    fetchDoc('/', function (doc) {
+      var vip = doc ? samePath(linkByText(doc, /足球\s*VIP/i)) : null;
+      if (!vip) { done(null); return; }
+      fetchDoc(vip, function (doc2) {
+        var vod = doc2 ? samePath(linkByText(doc2, /^賽事影音$/)) : null;
+        done(vod ? keep('vodIndex', vod) : null);
+      });
+    });
+  }
+
+  function videosFrom(root, onlySports) {
+    var seen = {}, out = [];
+    var as = toArray(root.querySelectorAll('a[href]'));
+    for (var i = 0; i < as.length; i++) {
+      var href = samePath(as[i].getAttribute('href')) || '';
+      if (!/\/vod\/|\/sports\/play\//.test(href)) { continue; }
+      if (onlySports && href.indexOf('/sports/play/') === -1) { continue; }
+      var m = VIDEO_LINK.exec(href);
+      if (!m || seen[m[2]]) { continue; }
+      var img = as[i].querySelector('img[alt]');
+      var title = trim(as[i].textContent) || (img && trim(img.getAttribute('alt'))) || trim(as[i].getAttribute('title'));
+      if (!title) { continue; }
+      seen[m[2]] = true;
+      out.push({ series: m[1], id: m[2], title: title, url: '/sports/play/1/' + m[1] + '/' + m[2] });
+    }
+    return out;
+  }
+
+  function sectionKind(title) {
+    if (/精華/.test(title)) { return 'highlights'; }
+    if (/名人堂|足球誌|戰國誌|戰報|戰情室|前瞻|專訪/.test(title)) { return 'shows'; }
+    return 'full';
+  }
+
+  var SHORT = [[/英格蘭超級|英超/, '英超'], [/歐洲冠軍|歐冠/, '歐冠'], [/德國甲級|德甲/, '德甲'], [/義大利甲級|義甲|意甲/, '義甲'],
+    [/法國甲級|法甲/, '法甲'], [/西班牙甲級|西甲/, '西甲'], [/蘇格蘭超級|蘇超/, '蘇超'], [/歐霸/, '歐霸'], [/歐會/, '歐會'],
+    [/歐洲國家|歐國聯/, '歐國聯'], [/歐洲青年|歐青/, '歐青'], [/聯賽盃/, '聯賽盃'], [/社區盾/, '社區盾'], [/超級盃/, '超級盃'],
+    [/足總盃/, '足總盃'], [/世界盃/, '世界盃']];
+
+  function shortName(title) {
+    for (var i = 0; i < SHORT.length; i++) {
+      if (SHORT[i][0].test(title)) {
+        var s = SHORT[i][1];
+        var who = /(德國|法國|歐洲|英格蘭|蘇格蘭)超級盃/.exec(title);
+        return who && s === '超級盃' ? who[1].slice(0, 1) + s : s;
+      }
+    }
+    return trim(title.replace(/^\d{4}(-\d{2})?\s*/, '')).slice(0, 8);
+  }
+
+  function sameSeries(id) { return function (v) { return v.series === id; }; }
+
+  function sectionsFromDoc(doc) {
+    var out = [], seen = {};
+    var mores = toArray(doc.querySelectorAll('a[href]')).filter(function (a) { return trim(a.textContent) === '更多'; });
+    for (var i = 0; i < mores.length; i++) {
+      var head = mores[i].parentElement;
+      var title = trim(head.textContent.replace('更多', ''));
+      var url = samePath(mores[i].getAttribute('href'));
+      var sid = /(\d+)\/?$/.exec(url || '');
+      if (!title || !sid || seen[sid[1]]) { continue; }
+      seen[sid[1]] = true;
+      // The section's videos sit near its heading; climb until some show up, then keep only this series.
+      var box = head, vids = [];
+      for (var up = 0; up < 4 && box && !vids.length; up++) {
+        box = box.parentElement;
+        if (box) { vids = videosFrom(box).filter(sameSeries(sid[1])); }
+      }
+      out.push({ title: title, short: shortName(title), kind: sectionKind(title), series: sid[1], more: url, videos: vids });
+    }
+    return out;
+  }
+
+  // Versions of one match (原音, 數據視角, 球員特寫視角, 無廣告版 ...) become one entry.
+  function groupMatches(videos) {
+    var map = {}, out = [];
+    for (var i = 0; i < videos.length; i++) {
+      var v = videos[i], p = parseMatch(v.title);
+      var key = p.home ? p.date + '|' + p.home + '|' + p.away : v.id;
+      var label = p.version ? p.version.replace(/版|板$/, '') : '主播';
+      if (!map[key]) { map[key] = { p: p, versions: [] }; out.push(map[key]); }
+      map[key].versions.push({ label: label, url: v.url, title: v.title });
+    }
+    return out;
+  }
+
+  function loadReplays(done) {
+    var c = cached('rep', FRESH_MS);
+    if (c) { done(c); return; }
+    findVodIndex(function (url) {
+      if (!url) { done(null); return; }
+      fetchDoc(url, function (doc) {
+        var secs = doc ? sectionsFromDoc(doc) : [];
+        done(secs.length ? keep('rep', { sections: secs }) : null);
+      });
+    });
+  }
+
+  // Everything in one section (the "更多" page), read fresh.
+  function loadSection(sec, done) {
+    var c = cached('sec.' + sec.series, FRESH_MS);
+    if (c) { done(c); return; }
+    fetchDoc(sec.more, function (doc) {
+      var vids = doc ? videosFrom(doc).filter(sameSeries(sec.series)) : [];
+      done(vids.length ? keep('sec.' + sec.series, vids) : sec.videos);
+    });
+  }
+
+  function loadTeam(team, done) {
+    var c = cached('team.' + team, FRESH_MS);
+    if (c) { done(c); return; }
+    fetchDoc('/search/result?search_text2=' + encodeURIComponent(team), function (doc) {
+      var vids = doc ? videosFrom(doc, true) : [];
+      done(keep('team.' + team, vids));
+    });
+  }
+
+  /* ---------- our UI root ---------- */
+
+  function makeApp(look) {
+    var old = document.getElementById('etv-app');
+    if (old) { old.parentNode.removeChild(old); }
+    var app = el('div', look === 'clear' ? 'etv-clear' : 'etv-solid');
+    app.id = 'etv-app';
+    document.body.appendChild(app);
+    document.documentElement.classList.add('etv-on');
+    state.app = app;
+    state.focused = null;
+    state.panel = null;
+    return app;
+  }
+
+  var TABS = [['指南 Guide', 'home'], ['重播 Replays', 'replays'], ['登入 Sign in', 'signin']];
+
+  function topBar(app, current, focusTab) {
+    var bar = el('div', 'etv-top');
+    var brand = el('div', 'etv-brand');
+    brand.appendChild(document.createTextNode('my'));
+    brand.appendChild(el('b', '', 'ELTA'));
+    bar.appendChild(brand);
+    for (var i = 0; i < TABS.length; i++) {
+      var t = el('div', 'etv-tab' + (TABS[i][1] === current ? ' etv-cur' : '') + (focusTab === i ? ' etv-focus' : ''), TABS[i][0]);
+      t.setAttribute('data-tab', TABS[i][1]);
+      bar.appendChild(t);
+    }
+    bar.appendChild(el('div', 'etv-date', dateLine()));
+    var c = el('div', 'etv-clock etv-n', clock());
+    c.id = 'etv-clock';
+    bar.appendChild(c);
+    app.appendChild(bar);
+  }
+
+  function footer(app, items) {
+    var f = el('div', 'etv-foot');
+    for (var i = 0; i < items.length; i++) {
+      var s = el('span');
+      s.appendChild(el('kbd', '', items[i][0]));
+      s.appendChild(document.createTextNode(items[i][1]));
+      f.appendChild(s);
+    }
+    app.appendChild(f);
+  }
+
+  function liveMark(text) { return el('span', 'etv-live', text || 'LIVE'); }
+
+  /* ---------- guide (timeline) ---------- */
+
+  function windowStart() {
+    var half = 30 * 60 * 1000;
+    return Math.floor(now() / half) * half - half;
+  }
+  var SPAN = 3.5 * 3600 * 1000;
+
+  function pct(t, w0) { return Math.max(0, Math.min(100, (t - w0) / SPAN * 100)); }
+
+  function block(cls, from, to, w0) {
+    var b = el('div', 'etv-blk ' + cls);
+    var l = pct(from, w0), r = pct(to, w0);
+    b.style.left = 'calc(' + l + '% + 4px)';
+    b.style.width = 'calc(' + Math.max(0, r - l) + '% - 8px)';
+    return b;
+  }
+
+  // Draws the timeline: ruler, now line and one row per channel.
+  // opt: { first, count, focusRow, focusCol, current }
+  function drawGuide(parent, rows, opt) {
+    var w0 = windowStart(), w1 = w0 + SPAN, nowT = now();
+    var box = el('div', 'etv-guide');
+    var ruler = el('div', 'etv-ruler');
+    var nx = pct(nowT, w0);
+    for (var t = w0; t < w1; t += 30 * 60 * 1000) {
+      var x = pct(t, w0);
+      var s = el('span', 'etv-n', Math.abs(x - nx) * SPAN / 100 < 20 * 60 * 1000 ? '' : clock(t));
+      s.style.left = x + '%';
+      ruler.appendChild(s);
+    }
+    var pill = el('div', 'etv-nowpill etv-n', clock(nowT));
+    pill.style.left = nx + '%';
+    ruler.appendChild(pill);
+    var line = el('div', 'etv-nowline');
+    line.style.left = nx + '%';
+    ruler.appendChild(line);
+    box.appendChild(ruler);
+
+    var list = el('div', 'etv-rows');
+    var end = Math.min(rows.length, opt.first + opt.count);
+    for (var i = opt.first; i < end; i++) {
+      var row = rows[i], focusHere = i === opt.focusRow;
+      var g = el('div', 'etv-grow' + (row.now ? '' : ' etv-quiet') + (focusHere || row.ch.path === opt.current ? ' etv-onrow' : ''));
+      g.setAttribute('data-path', row.ch.path);
+      g.appendChild(el('div', 'etv-chnum etv-n', pad(row.ch.num)));
+      g.appendChild(el('div', 'etv-chname', row.ch.name));
+      var lane = el('div');
+      lane.style.cssText = 'position:absolute;left:260px;right:0;top:0;height:76px;';
+      var n = row.now;
+      var nStart = n && n.start ? n.start : w0;
+      var nEnd = n && n.end ? n.end : Math.max(nowT + 60 * 60 * 1000, nStart + 60 * 60 * 1000);
+      if (nStart > w0) { lane.appendChild(block('', w0, nStart, w0)); }
+      var nb = block('etv-now' + (n ? ' etv-islive' : '') + (focusHere && opt.focusCol === 0 ? ' etv-focus' : ''), nStart, Math.min(nEnd, w1), w0);
+      if (n) {
+        var pm = parseMatch(n.title);
+        nb.appendChild(el('b', '', pm.home ? matchLine(pm) : n.title));
+        nb.appendChild(el('small', '', (pm.league ? pm.league + ' · ' : '') + (n.start ? clock(n.start) + (n.end ? '–' + clock(n.end) : '') : '現正播映')));
+        nb.appendChild(liveMark());
+      } else {
+        nb.appendChild(el('b', '', row.ch.name));
+        nb.appendChild(el('small', '', '節目資訊讀取中 Loading what\'s on'));
+      }
+      lane.appendChild(nb);
+      if (nEnd < w1) {
+        var xb = block('etv-next' + (focusHere && opt.focusCol === 1 ? ' etv-focus' : ''), nEnd, w1, w0);
+        xb.appendChild(el('b', '', row.next ? row.next.title : ''));
+        lane.appendChild(xb);
+      }
+      g.appendChild(lane);
+      list.appendChild(g);
+    }
+    box.appendChild(list);
+    parent.appendChild(box);
+    return box;
+  }
+
+  /* ---------- home: featured match + guide ---------- */
+
+  function drawFeature(app, f, focus) {
+    var box = el('div', 'etv-feature' + (focus ? ' etv-focus' : ''));
+    box.appendChild(el('div', 'etv-kick-sep'));
+    if (!f) {
+      box.appendChild(el('div', 'etv-label', 'TONIGHT'));
+      box.appendChild(el('div', 'etv-title', '節目資訊讀取中'));
+      box.appendChild(el('div', 'etv-meta', 'Loading what\'s on'));
+      app.appendChild(box);
+      return;
+    }
+    var p = parseMatch(f.prog.title);
+    box.appendChild(el('div', 'etv-label', f.live ? 'ON NOW' : 'TONIGHT\'S BIG MATCH'));
+    box.appendChild(el('div', 'etv-title', p.home ? matchLine(p) : f.prog.title));
+    box.appendChild(el('div', 'etv-meta', [p.league, p.round, f.row.ch.name].filter(function (x) { return x; }).join('  ·  ')));
+    if (f.live && f.prog.start && f.prog.end) {
+      var bar = el('div', 'etv-prog');
+      var fill = el('i');
+      fill.style.width = Math.max(2, Math.min(100, (now() - f.prog.start) / (f.prog.end - f.prog.start) * 100)) + '%';
+      bar.appendChild(fill);
+      box.appendChild(bar);
+      var left = Math.max(0, Math.round((f.prog.end - now()) / 60000));
+      var lv = liveMark('LIVE  ·  ' + left + ' MIN LEFT');
+      lv.className += ' etv-livel';
+      box.appendChild(lv);
+    }
+    box.appendChild(el('div', 'etv-kicklbl', f.live ? 'STARTED' : 'KICK-OFF'));
+    box.appendChild(el('div', 'etv-chl', 'CH ' + pad(f.row.ch.num)));
+    box.appendChild(el('div', 'etv-kick etv-n', f.prog.start ? clock(f.prog.start) : '--:--'));
+    app.appendChild(box);
+  }
+
+  function homeRows() { return guideRows(state.guide || {}); }
+
+  function showHome(keepFocus) {
+    state.mode = 'home';
+    stopPlayback();
+    var rows = homeRows();
+    var f = featured(rows);
+    var g = state.g;
+    if (!keepFocus) { g.zone = 'grid'; g.row = 0; g.col = 0; g.top = 0; g.tab = 0; }
+    if (g.row >= rows.length) { g.row = Math.max(0, rows.length - 1); }
+    if (g.row < g.top) { g.top = g.row; }
+    if (g.row >= g.top + GUIDE_ROWS) { g.top = g.row - GUIDE_ROWS + 1; }
+    if (g.col === 1 && rows[g.row] && rows[g.row].now && !rows[g.row].now.end) { g.col = 0; }
+    var app = makeApp('solid');
+    topBar(app, 'home', g.zone === 'tabs' ? g.tab : -1);
+    drawFeature(app, f, g.zone === 'feature');
+    drawGuide(app, rows, { first: g.top, count: GUIDE_ROWS, focusRow: g.zone === 'grid' ? g.row : -1, focusCol: g.col });
+    footer(app, [['OK', '播放 Watch'], ['◀ ▶', '現在 / 下一個 Now / next'], ['▲ ▼', '頻道 Channel'], ['▲ 到頂', '重播 Replays']]);
+    state.homeFeatured = f;
+    state.homeRows = rows;
+  }
+
+  function homeKey(code) {
+    var g = state.g, rows = state.homeRows || [];
+    if (g.zone === 'tabs') {
+      if (code === K.LEFT) { g.tab = Math.max(0, g.tab - 1); }
+      else if (code === K.RIGHT) { g.tab = Math.min(TABS.length - 1, g.tab + 1); }
+      else if (code === K.DOWN) { g.zone = state.homeFeatured ? 'feature' : 'grid'; }
+      else if (code === K.ENTER) {
+        var to = TABS[g.tab][1];
+        if (to === 'replays') { showReplays(); return; }
+        if (to === 'signin') { go('/member/login'); return; }
+        g.zone = 'grid';
+      }
+      showHome(true);
+      return;
+    }
+    if (g.zone === 'feature') {
+      if (code === K.UP) { g.zone = 'tabs'; g.tab = 1; }
+      else if (code === K.DOWN) { g.zone = 'grid'; }
+      else if (code === K.ENTER) {
+        var f = state.homeFeatured;
+        if (f && f.live) { playChannel(f.row.ch); return; }
+        if (f) { toast(clock(f.prog.start) + ' 開始  Starts at ' + clock(f.prog.start) + ' on ' + f.row.ch.name, 3500); }
+        return;
+      }
+      showHome(true);
+      return;
+    }
+    // grid
+    if (code === K.UP) {
+      if (g.row > 0) { g.row--; } else { g.zone = state.homeFeatured ? 'feature' : 'tabs'; g.tab = 1; }
+    } else if (code === K.DOWN) {
+      if (g.row < rows.length - 1) { g.row++; }
+    } else if (code === K.LEFT) {
+      g.col = 0;
+    } else if (code === K.RIGHT) {
+      if (rows[g.row] && rows[g.row].now && rows[g.row].now.end) { g.col = 1; }
+    } else if (code === K.ENTER) {
+      var row = rows[g.row];
+      if (!row) { return; }
+      if (g.col === 1 && row.next) {
+        toast(row.ch.name + '  ' + clock(row.next.start) + '  ' + row.next.title, 3500);
+        return;
+      }
+      playChannel(row.ch);
+      return;
+    } else if (code === K.RED) {
+      g.zone = 'grid'; g.row = 0; g.col = 0;
+    } else { return; }
+    showHome(true);
+  }
+
+  /* ---------- replays screen (Floodlight) ---------- */
+
+  var R_HERO = 0, R_LEAGUES = 1, R_FULL = 2, R_HL = 3, R_CATCH = 4, R_TEAM = 5;
+  var CARD_W = 414;
+
+  function repData() {
+    var d = state.rep || { sections: null, full: {}, team: null, failed: false };
+    state.rep = d;
+    return d;
+  }
+
+  function leagues() {
+    var d = repData();
+    return (d.sections || []).filter(function (s) { return s.kind === 'full'; });
+  }
+
+  function highlightVideos() {
+    var d = repData(), out = [];
+    (d.sections || []).forEach(function (s) {
+      if (s.kind !== 'full') { s.videos.forEach(function (v) { out.push({ v: v, sec: s }); }); }
+    });
+    out.sort(function (a, b) { return parseInt(b.v.id, 10) - parseInt(a.v.id, 10); });
+    return out.slice(0, 24);
+  }
+
+  function fullGroups() {
+    var d = repData(), lg = leagues()[state.r.league];
+    if (!lg) { return null; }
+    return d.full[lg.series] || groupMatches(lg.videos);
+  }
+
+  function catchupChannels() { return channels().filter(function (c) { return CATCHUP_CH.test(c.name); }); }
+
+  function rowItems(row) {
+    var d = repData();
+    if (row === R_HERO) { var h = heroMatch(); return h ? (h.versions.length > 1 ? ['play', 'versions'] : ['play']) : []; }
+    if (row === R_LEAGUES) { return leagues(); }
+    if (row === R_FULL) { return fullGroups() || []; }
+    if (row === R_HL) { return highlightVideos(); }
+    if (row === R_CATCH) { return catchupChannels(); }
+    if (row === R_TEAM) { return [{ set: true }].concat(d.team ? groupMatches(d.team) : []); }
+    return [];
+  }
+
+  function heroMatch() {
+    var groups = fullGroups();
+    if (!groups || !groups.length) { return null; }
+    var c = state.r.cols[R_FULL] || 0;
+    return groups[Math.min(c, groups.length - 1)];
+  }
+
+  function card(cls, top, big, sub, badge, focus) {
+    var c = el('div', 'etv-card ' + (cls || '') + (focus ? ' etv-focus' : ''));
+    if (top) { c.appendChild(el('div', 'etv-top1 etv-n', top)); }
+    if (badge) { c.appendChild(el('div', 'etv-badge2', badge)); }
+    c.appendChild(el('div', 'etv-big', big));
+    if (sub) { c.appendChild(el('div', 'etv-sub', sub)); }
+    return c;
+  }
+
+  function trackOf(row, focusCol) {
+    var t = el('div', 'etv-track');
+    var shift = Math.max(0, focusCol - 3) * CARD_W;
+    if (shift) { t.style.transform = 'translateX(-' + shift + 'px)'; }
+    return t;
+  }
+
+  function showReplays(keepFocus) {
+    state.mode = 'replays';
+    stopPlayback();
+    var r = state.r, d = repData();
+    if (!keepFocus) { r.row = R_FULL; r.cols = {}; r.zone = 'rows'; r.tab = 1; }
+    var app = makeApp('solid');
+    app.appendChild(el('div', 'etv-hero'));
+    topBar(app, 'replays', r.zone === 'tabs' ? r.tab : -1);
+    var focusRow = r.zone === 'rows' ? r.row : -1;
+    var col = function (row) { return r.cols[row] || 0; };
+
+    // Hero: the newest (or focused) full match
+    var hero = heroMatch();
+    var ht = el('div', 'etv-herotext');
+    if (r.row > R_FULL && r.zone === 'rows') { ht.style.opacity = '0'; }
+    if (hero) {
+      var p = hero.p;
+      var lg = leagues()[r.league];
+      ht.appendChild(el('div', 'etv-label', ['FULL MATCH', lg ? lg.short : p.league, p.round].filter(function (x) { return x; }).join('  ·  ')));
+      ht.appendChild(el('div', 'etv-title', matchLine(p)));
+      ht.appendChild(el('div', 'etv-meta', [p.date, hero.versions.length + (hero.versions.length > 1 ? ' versions' : ' version')].filter(function (x) { return x; }).join('  ·  ')));
+      var chips = el('div', 'etv-chips');
+      hero.versions.forEach(function (v) { chips.appendChild(el('span', 'etv-chip', v.label)); });
+      ht.appendChild(chips);
+      var btns = el('div', 'etv-btns');
+      btns.appendChild(el('span', 'etv-btn2 etv-primary' + (focusRow === R_HERO && col(R_HERO) === 0 ? ' etv-focus' : ''), '▶  播放 Play'));
+      if (hero.versions.length > 1) {
+        btns.appendChild(el('span', 'etv-btn2' + (focusRow === R_HERO && col(R_HERO) === 1 ? ' etv-focus' : ''), '版本 Versions'));
+      }
+      ht.appendChild(btns);
+    } else {
+      ht.appendChild(el('div', 'etv-label', 'REPLAYS'));
+      ht.appendChild(el('div', 'etv-title', d.failed ? '重播清單讀不到' : '讀取重播清單…'));
+      ht.appendChild(el('div', 'etv-meta', d.failed ? 'Couldn\'t load ELTA\'s replay lists. Press OK to try again.' : 'Loading ELTA\'s replay lists'));
+    }
+    app.appendChild(ht);
+
+    var stack = el('div', 'etv-stack');
+    var lift = r.zone === 'rows' && r.row > R_FULL ? (r.row - R_FULL) * 330 : 0;
+    if (lift) { stack.style.transform = 'translateY(-' + lift + 'px)'; }
+
+    // Full matches: league tabs + cards
+    var full = el('div', 'etv-rrow');
+    var head = el('div', 'etv-rhead', '全場重播 Full matches');
+    leagues().forEach(function (s, i) {
+      head.appendChild(el('span', 'etv-lg' + (i === r.league ? ' etv-cur' : '') + (focusRow === R_LEAGUES && col(R_LEAGUES) === i ? ' etv-focus' : ''), s.short));
+    });
+    full.appendChild(head);
+    var groups = fullGroups();
+    if (groups && groups.length) {
+      var t1 = trackOf(R_FULL, col(R_FULL));
+      groups.forEach(function (gm, i) {
+        var pp = gm.p;
+        t1.appendChild(card('', pp.date, matchLine(pp), [pp.league, pp.round, gm.versions.length > 1 ? gm.versions.length + ' versions' : gm.versions[0].label]
+          .filter(function (x) { return x; }).join(' · '), '', focusRow === R_FULL && col(R_FULL) === i));
+      });
+      full.appendChild(t1);
+    } else {
+      full.appendChild(el('div', 'etv-msgrow', d.failed ? '讀不到 Couldn\'t load' : '讀取中 Loading…'));
+    }
+    stack.appendChild(full);
+
+    // Highlights (and shows)
+    var hl = el('div', 'etv-rrow');
+    hl.appendChild(el('div', 'etv-rhead', '精華 Highlights'));
+    var hv = highlightVideos();
+    var t2 = trackOf(R_HL, col(R_HL));
+    hv.forEach(function (x, i) {
+      var pm = parseMatch(x.v.title);
+      var top = /第(\d+)輪/.exec(x.v.title);
+      t2.appendChild(card('', top ? 'R' + top[1] : (pm.date || ''), trim(x.v.title.replace(/^\d{1,2}\/\d{1,2}\s*/, '')), x.sec.short, '', focusRow === R_HL && col(R_HL) === i));
+    });
+    hl.appendChild(hv.length ? t2 : el('div', 'etv-msgrow', d.sections ? '沒有精華 No highlights listed' : '讀取中 Loading…'));
+    stack.appendChild(hl);
+
+    // Catch-up on the sports channels
+    var cu = el('div', 'etv-rrow');
+    var ch = el('div', 'etv-rhead', '回看 Catch-up');
+    ch.appendChild(el('span', 'etv-hint', '最近兩天 · Last 2 days on the sports channels'));
+    cu.appendChild(ch);
+    var t3 = trackOf(R_CATCH, col(R_CATCH));
+    catchupChannels().forEach(function (c, i) {
+      t3.appendChild(card('etv-plain', pad(c.num), c.name, '選節目回看 Pick a programme', '', focusRow === R_CATCH && col(R_CATCH) === i));
+    });
+    cu.appendChild(t3);
+    stack.appendChild(cu);
+
+    // My team
+    var team = store('team');
+    var mt = el('div', 'etv-rrow');
+    var mh = el('div', 'etv-rhead', '我的球隊 My team');
+    if (team) { mh.appendChild(el('span', 'etv-hint', team)); }
+    mt.appendChild(mh);
+    var t4 = trackOf(R_TEAM, col(R_TEAM));
+    t4.appendChild(card('etv-plain', '★', team || '設定球隊', team ? '換球隊 Change team' : 'Set my team', '', focusRow === R_TEAM && col(R_TEAM) === 0));
+    (d.team ? groupMatches(d.team) : []).forEach(function (gm, i) {
+      var pp = gm.p;
+      t4.appendChild(card('', pp.date, matchLine(pp), [pp.league, pp.round].filter(function (x) { return x; }).join(' · '), '', focusRow === R_TEAM && col(R_TEAM) === i + 1));
+    });
+    mt.appendChild(t4);
+    stack.appendChild(mt);
+    app.appendChild(stack);
+
+    footer(app, [['OK', '播放 Play'], ['◀ ▶', '瀏覽 Browse'], ['▲ ▼', '分類 Rows'], ['Back', '指南 Guide']]);
+    if (state.panel && state.panel.kind === 'versions') { drawVersions(); }
+    if (!keepFocus) { loadAllReplays(); }
+  }
+
+  function repaintReplays() { if (state.mode === 'replays') { showReplays(true); } }
+
+  function loadAllReplays() {
+    var d = repData();
+    d.failed = false;
+    loadReplays(function (data) {
+      if (!data) { d.failed = true; repaintReplays(); return; }
+      d.sections = data.sections;
+      if (state.r.league >= leagues().length) { state.r.league = 0; }
+      repaintReplays();
+      loadLeague();
+    });
+    var team = store('team');
+    if (team) { loadTeam(team, function (vids) { d.team = vids; repaintReplays(); }); }
+  }
+
+  function loadLeague() {
+    var d = repData(), lg = leagues()[state.r.league];
+    if (!lg || d.full[lg.series]) { return; }
+    loadSection(lg, function (vids) { d.full[lg.series] = groupMatches(vids); repaintReplays(); });
+  }
+
+  function playVideo(v) {
+    store('vod', { title: v.title, url: v.url });
+    go(v.url);
+  }
+
+  function drawVersions() {
+    var p = state.panel;
+    var old = state.app.querySelector('.etv-list');
+    if (old) { old.parentNode.removeChild(old); }
+    var box = el('div', 'etv-list');
+    var h = el('h2', '', 'VERSIONS');
+    h.appendChild(el('small', '', matchLine(p.match.p)));
+    box.appendChild(h);
+    p.match.versions.forEach(function (v, i) {
+      var it = el('div', 'etv-item' + (i === p.index ? ' etv-focus' : ''), v.label);
+      it.insertBefore(el('i', 'etv-n', String(i + 1)), it.firstChild);
+      box.appendChild(it);
+    });
+    state.app.appendChild(box);
+  }
+
+  function openVersions(match) {
+    state.panel = { kind: 'versions', match: match, index: 0 };
+    drawVersions();
+  }
+
+  function versionsKey(code) {
+    var p = state.panel, n = p.match.versions.length;
+    if (code === K.UP) { p.index = (p.index - 1 + n) % n; drawVersions(); }
+    else if (code === K.DOWN) { p.index = (p.index + 1) % n; drawVersions(); }
+    else if (code === K.ENTER) { var v = p.match.versions[p.index]; state.panel = null; playVideo(v); }
+    else if (code === K.BACK || code === K.ESC || code === K.LEFT) { state.panel = null; showReplays(true); }
+    return true;
+  }
+
+  function replaysKey(code) {
+    var r = state.r;
+    if (state.panel && state.panel.kind === 'versions') { return versionsKey(code); }
+    if (code === K.BACK || code === K.ESC) { showHome(); return true; }
+    if (r.zone === 'tabs') {
+      if (code === K.LEFT) { r.tab = Math.max(0, r.tab - 1); }
+      else if (code === K.RIGHT) { r.tab = Math.min(TABS.length - 1, r.tab + 1); }
+      else if (code === K.DOWN) { r.zone = 'rows'; r.row = rowItems(R_HERO).length ? R_HERO : R_LEAGUES; }
+      else if (code === K.ENTER) {
+        var to = TABS[r.tab][1];
+        if (to === 'home') { showHome(); return true; }
+        if (to === 'signin') { go('/member/login'); return true; }
+        r.zone = 'rows';
+      }
+      showReplays(true);
+      return true;
+    }
+    var items = rowItems(r.row), c = r.cols[r.row] || 0;
+    if (code === K.UP || code === K.DOWN) {
+      var step = code === K.UP ? -1 : 1, to2 = r.row + step;
+      while (to2 >= R_HERO && to2 <= R_TEAM && !rowItems(to2).length) { to2 += step; }
+      if (to2 < R_HERO) { r.zone = 'tabs'; r.tab = 1; }
+      else if (to2 <= R_TEAM) { r.row = to2; }
+      showReplays(true);
+      return true;
+    }
+    if (code === K.LEFT || code === K.RIGHT) {
+      if (!items.length) { return true; }
+      c = Math.max(0, Math.min(items.length - 1, c + (code === K.LEFT ? -1 : 1)));
+      r.cols[r.row] = c;
+      if (r.row === R_LEAGUES) { r.league = c; r.cols[R_FULL] = 0; loadLeague(); }
+      showReplays(true);
+      return true;
+    }
+    if (code === K.ENTER) {
+      var d = repData();
+      if (d.failed && !d.sections) { state.rep = null; showReplays(); return true; }
+      var it = items[c];
+      if (r.row === R_HERO) {
+        var hero = heroMatch();
+        if (!hero) { return true; }
+        if (c === 1) { openVersions(hero); } else { playVideo(hero.versions[0]); }
+      } else if (r.row === R_LEAGUES) {
+        r.row = R_FULL; showReplays(true);
+      } else if (r.row === R_FULL || (r.row === R_TEAM && it && !it.set)) {
+        if (!it) { return true; }
+        if (it.versions.length > 1) { openVersions(it); } else { playVideo(it.versions[0]); }
+      } else if (r.row === R_HL) {
+        if (it) { playVideo(it.v); }
+      } else if (r.row === R_CATCH) {
+        if (it) { store('last', { path: it.path, name: it.name }); go(it.path + '#etv-catchup'); }
+      } else if (r.row === R_TEAM) {
+        showTeamForm();
+      }
+      return true;
+    }
+    if (code === K.RED) { r.zone = 'rows'; r.row = R_FULL; showReplays(true); return true; }
+    return false;
+  }
+
+  /* ---------- zapping ---------- */
+
+  function playChannel(ch) {
+    if (!ch) { return; }
+    store('last', { path: ch.path, name: ch.name });
+    toast((ch.num ? pad(ch.num) + '  ' : '') + ch.name, 2500);
+    go(ch.path);
+  }
+
+  function zap(step) {
+    var list = channels(), cur = currentChannel();
+    if (!list.length) { return; }
+    var i = cur ? cur.num - 1 : -1;
+    playChannel(list[i === -1 ? 0 : (i + step + list.length) % list.length]);
+  }
+
+  function digit(d) {
+    state.digits = (state.digits + d).slice(-2);
+    showDigits(state.digits);
+    if (state.digitTimer) { clearTimeout(state.digitTimer); }
+    var list = channels();
+    var finish = function () {
+      var n = parseInt(state.digits, 10);
+      state.digits = '';
+      showDigits('');
+      if (n >= 1 && n <= list.length) { playChannel(list[n - 1]); } else { toast('沒有第 ' + n + ' 台  No channel ' + n); }
+    };
+    // Two digits, or a digit that can't start a two-digit channel number, go straight away.
+    if (state.digits.length === 2 || parseInt(state.digits, 10) * 10 > list.length) { finish(); }
+    else { state.digitTimer = setTimeout(finish, 1500); }
+  }
+
+  function showDigits(text) {
+    var d = document.getElementById('etv-digits');
+    if (!text) { if (d) { d.parentNode.removeChild(d); } return; }
+    if (!d) { d = el('div', 'etv-digits etv-n'); d.id = 'etv-digits'; (state.app || document.body).appendChild(d); }
+    d.textContent = text;
+  }
+
+  /* ---------- player (live and replays) ---------- */
+
+  function mainVideo() {
+    var vids = toArray(document.querySelectorAll('video')), best = null, bestArea = -1;
+    for (var i = 0; i < vids.length; i++) {
+      var r = vids[i].getBoundingClientRect(), area = r.width * r.height;
+      if (area > bestArea) { bestArea = area; best = vids[i]; }
+    }
+    return best;
+  }
+
+  function stopPlayback() {
+    // ELTA's other pages can autoplay promos; keep them silent and paused behind our screens.
+    toArray(document.querySelectorAll('video')).forEach(function (v) {
+      if (!v.classList.contains('etv-full')) { try { v.muted = true; v.pause(); } catch (e) { /* ignore */ } }
+    });
+  }
+
+  function vodTitle() {
+    var v = store('vod');
+    if (v && v.url && path().indexOf(v.url.replace(/\/sports\/play\/1/, '')) !== -1) { return v.title; }
+    if (v && v.url === path()) { return v.title; }
+    return trim((document.title || '').split('|')[0]) || '重播 Replay';
+  }
+
+  function showPlayer(isVod) {
+    state.mode = isVod ? 'vod' : 'player';
+    state.playing = false;
+    var app = makeApp('clear');
+    app.style.background = '#000';
+    var label, title, sub;
+    if (isVod) {
+      title = vodTitle();
+      var pm = parseMatch(title);
+      label = pm.date || 'REPLAY';
+      sub = (pm.league ? pm.league + ' · ' : '') + (pm.version || '重播 Replay');
+      title = pm.home ? matchLine(pm) : title;
+    } else {
+      var ch = currentChannel() || { name: '頻道', num: '' };
+      var before = store('watching');
+      if (before && before.path && before.path !== playPathOf(path())) { store('prev', before); }
+      store('watching', { path: playPathOf(path()), name: ch.name });
+      store('last', { path: playPathOf(path()), name: ch.name });
+      label = ch.num ? pad(ch.num) : 'LIVE';
+      title = ch.name;
+      var row = null, rows = guideRows(state.guide || {});
+      for (var i = 0; i < rows.length; i++) { if (rows[i].ch.path === ch.path) { row = rows[i]; } }
+      if (row && row.now) { var p2 = parseMatch(row.now.title); title = p2.home ? matchLine(p2) : row.now.title; }
+      sub = 'LIVE  ·  ' + ch.name;
+    }
+    var center = el('div', 'etv-center');
+    center.id = 'etv-status';
+    center.appendChild(el('div', 'etv-big', '正在開啟 ' + title + ' …'));
+    center.appendChild(el('div', 'etv-small2', 'Starting ' + title));
+    app.appendChild(center);
+
+    var strip = el('div', 'etv-strip etv-hide');
+    strip.id = 'etv-info';
+    strip.appendChild(el('div', 'etv-n', label));
+    var txt = el('div');
+    txt.appendChild(el('b', '', title));
+    var s2 = el('small', isVod ? 'etv-grey' : 'etv-live', sub);
+    txt.appendChild(s2);
+    strip.appendChild(txt);
+    app.appendChild(strip);
+
+    var waited = 0;
+    if (state.poll) { clearInterval(state.poll); }
+    state.poll = setInterval(function () {
+      waited += 500;
+      var v = mainVideo();
+      if (v && !v.__etvHooked) {
+        v.__etvHooked = true;
+        v.addEventListener('playing', onPlaying);
+        if (v.paused) { tryPlay(v); }
+      }
+      if (v && !v.paused && v.readyState > 2) { onPlaying(); }
+      if (state.playing || waited >= START_TIMEOUT_MS || (state.mode !== 'player' && state.mode !== 'vod')) { clearInterval(state.poll); }
+    }, 500);
+    if (state.startTimer) { clearTimeout(state.startTimer); }
+    state.startTimer = setTimeout(function () {
+      if (!state.playing && (state.mode === 'player' || state.mode === 'vod')) { showStartError(); }
+    }, START_TIMEOUT_MS);
+    if (!isVod && /etv-catchup/.test(window.location.hash || '')) { waitForSchedule(0); }
+  }
+
+  // The guide often arrives after the player opens: put what's on into the strip then.
+  function updateLiveStrip() {
+    var b = document.querySelector('#etv-info b'), ch = currentChannel();
+    if (!b || !ch) { return; }
+    var rows = guideRows(state.guide || {});
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].ch.path === ch.path && rows[i].now) {
+        var p = parseMatch(rows[i].now.title);
+        b.textContent = p.home ? matchLine(p) : rows[i].now.title;
+      }
+    }
+  }
+
+  function onPlaying() {
+    if ((state.mode !== 'player' && state.mode !== 'vod') || state.playing) { return; }
+    var v = mainVideo();
+    if (!v) { return; }
+    state.playing = true;
+    state.needsOk = false;
+    if (state.startTimer) { clearTimeout(state.startTimer); }
+    elevate(v);
+    state.app.style.background = 'transparent';
+    var s = document.getElementById('etv-status');
+    if (s) { s.parentNode.removeChild(s); }
+    showInfo();
+  }
+
+  function elevate(v) {
+    if (v.classList.contains('etv-full')) { return; }
+    state.watchSaved = [];
+    // A transformed or clipped wrapper would trap the full-screen video; clear those.
+    var p = v.parentElement;
+    while (p && p !== document.documentElement) {
+      var cs = window.getComputedStyle(p);
+      if (cs.transform !== 'none' || cs.filter !== 'none' || cs.overflow !== 'visible' || cs.zIndex !== 'auto') {
+        state.watchSaved.push({ el: p, style: p.getAttribute('style') });
+        p.style.setProperty('transform', 'none', 'important');
+        p.style.setProperty('filter', 'none', 'important');
+        p.style.setProperty('overflow', 'visible', 'important');
+        p.style.setProperty('z-index', 'auto', 'important');
+      }
+      p = p.parentElement;
+    }
+    v.muted = false;
+    v.classList.add('etv-full');
+  }
+
+  function lower() {
+    var v = document.querySelector('video.etv-full');
+    if (v) { v.classList.remove('etv-full'); }
+    for (var i = 0; i < state.watchSaved.length; i++) {
+      var s = state.watchSaved[i];
+      if (s.style === null) { s.el.removeAttribute('style'); } else { s.el.setAttribute('style', s.style); }
+    }
+    state.watchSaved = [];
+  }
+
+  function tryPlay(v) {
+    try {
+      var p = v.play();
+      if (p && p.catch) {
+        p.catch(function () {
+          state.needsOk = true;
+          var s = document.getElementById('etv-status');
+          if (s) { s.firstChild.textContent = '按 OK 開始播放'; s.lastChild.textContent = 'Press OK to start'; }
+        });
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function showInfo() {
+    var info = document.getElementById('etv-info');
+    if (!info) { return; }
+    info.classList.remove('etv-hide');
+    if (state.infoTimer) { clearTimeout(state.infoTimer); }
+    state.infoTimer = setTimeout(function () { info.classList.add('etv-hide'); }, 5000);
+  }
+
+  function tile(name, sub, action) {
+    var t = el('div', 'etv-tile');
+    t.appendChild(el('div', 'etv-name', name));
+    if (sub) { t.appendChild(el('div', 'etv-sub', sub)); }
+    t.__etvAction = action;
+    return t;
+  }
+
+  function showStartError() {
+    var s = document.getElementById('etv-status');
+    if (s) { s.parentNode.removeChild(s); }
+    var info = document.getElementById('etv-info');
+    if (info) { info.classList.add('etv-hide'); }
+    state.app.className = 'etv-solid';
+    state.app.style.background = '';
+    var box = el('div', 'etv-center');
+    box.style.top = '26%';
+    box.appendChild(el('div', 'etv-big', '影片沒有開始'));
+    box.appendChild(el('div', 'etv-small2', 'The video didn\'t start. You may need to sign in, or ELTA is showing a message.'));
+    var row = el('div', 'etv-tiles');
+    row.appendChild(tile('再試一次', 'Try again', function () { window.location.reload(); }));
+    row.appendChild(tile('登入', 'Sign in', function () { go('/member/login'); }));
+    row.appendChild(tile('ELTA 原網頁', 'See ELTA\'s message', showPage));
+    box.appendChild(row);
+    state.app.appendChild(box);
+    focusApp(appTargets()[0]);
+  }
+
+  function togglePlay() {
+    var v = mainVideo();
+    if (!v) { return; }
+    if (v.paused) { tryPlay(v); } else { v.pause(); }
+    showInfo();
+  }
+
+  function seek(sec) {
+    var v = mainVideo();
+    if (!v) { return; }
+    try { v.currentTime = Math.max(0, (v.currentTime || 0) + sec); } catch (e) { /* ignore */ }
+    toast((sec > 0 ? '+' : '') + sec + 's', 900);
+    showInfo();
+  }
+
+  /* ---------- player: OK opens the guide at the bottom ---------- */
+
+  function openDock() {
+    var rows = guideRows(state.guide || {}), cur = currentChannel();
+    var at = 0;
+    for (var i = 0; i < rows.length; i++) { if (cur && rows[i].ch.path === cur.path) { at = i; } }
+    state.panel = { kind: 'dock', rows: rows, index: at, current: cur ? cur.path : null };
+    drawDock();
+    if (!state.guide) { loadGuide(function (g) { state.guide = g; if (state.panel && state.panel.kind === 'dock') { state.panel.rows = guideRows(g); drawDock(); } }); }
+  }
+
+  function drawDock() {
+    var p = state.panel;
+    var old = state.app.querySelector('.etv-dock');
+    if (old) { old.parentNode.removeChild(old); }
+    var dock = el('div', 'etv-dock');
+    var head = el('div', 'etv-dockhead');
+    head.appendChild(el('span', 'etv-label', 'CHANNELS'));
+    head.appendChild(el('span', 'etv-label etv-off', '黃鍵 回看 YELLOW CATCH-UP'));
+    var c = el('div', 'etv-clock etv-n', clock());
+    head.appendChild(c);
+    dock.appendChild(head);
+    var first = Math.max(0, Math.min(p.index - 1, p.rows.length - 3));
+    drawGuide(dock, p.rows, { first: first, count: 3, focusRow: p.index, focusCol: 0, current: p.current });
+    state.app.appendChild(dock);
+  }
+
+  function closePanel() {
+    if (!state.panel || !state.app) { state.panel = null; return; }
+    var n = state.app.querySelector(state.panel.kind === 'dock' ? '.etv-dock' : '.etv-list');
+    if (n) { n.parentNode.removeChild(n); }
+    state.panel = null;
+  }
+
+  function dockKey(code) {
+    var p = state.panel, n = p.rows.length;
+    if (!n) { closePanel(); return true; }
+    if (code === K.UP) { p.index = (p.index - 1 + n) % n; drawDock(); }
+    else if (code === K.DOWN) { p.index = (p.index + 1) % n; drawDock(); }
+    else if (code === K.ENTER) { var ch = p.rows[p.index].ch; closePanel(); playChannel(ch); }
+    else if (code === K.YELLOW) { closePanel(); openCatchup(); }
+    else if (code === K.BACK || code === K.ESC || code === K.LEFT || code === K.RED) { closePanel(); }
+    return true;
+  }
+
+  /* ---------- catch-up: ELTA's own schedule under the live player ---------- */
+
+  function scheduleRows() {
+    var out = [];
+    var items = toArray(document.querySelectorAll('li'));
+    for (var i = 0; i < items.length; i++) {
+      if (state.app && state.app.contains(items[i])) { continue; }
+      var text = trim(items[i].textContent);
+      var m = /^(\d{1,2}:\d{2})/.exec(text);
+      if (!m) { continue; }
+      var act = null, all = toArray(items[i].querySelectorAll('*'));
+      for (var j = 0; j < all.length; j++) {
+        var at = trim(all[j].textContent);
+        if (at === '回看' || at === 'LIVE') { act = all[j]; }
+      }
+      if (!act) { continue; }
+      var actText = trim(act.textContent);
+      var title = trim(text.slice(m[0].length).replace(new RegExp(actText + '\\s*$'), ''));
+      out.push({ time: m[1], title: title, live: actText === 'LIVE', btn: act, li: items[i] });
+    }
+    return out;
+  }
+
+  // The schedule's date heading, e.g. "2026-12-30(三)", with its previous / next day buttons.
+  function scheduleDay() {
+    var hs = toArray(document.querySelectorAll('h1, h2, h3, h4, div, span, p')).filter(function (n) {
+      var t = trim(n.textContent);
+      return t.length < 24 && /^\d{4}-\d{2}-\d{2}/.test(t) && !(state.app && state.app.contains(n));
+    });
+    var h = hs[hs.length - 1];
+    if (!h) { return null; }
+    var scope = h.parentElement, bs = [];
+    for (var up = 0; up < 3 && scope && bs.length < 2; up++) {
+      bs = toArray(scope.querySelectorAll('button, [role="button"]'));
+      if (bs.length < 2) { scope = scope.parentElement; }
+    }
+    return { label: trim(h.textContent), prev: bs[0] || null, next: bs.length > 1 ? bs[bs.length - 1] : null };
+  }
+
+  function waitForSchedule(tries) {
+    if (state.mode !== 'player') { return; }
+    if (scheduleRows().length) { openCatchup(); return; }
+    if (tries < 20) { setTimeout(function () { waitForSchedule(tries + 1); }, 500); }
+  }
+
+  function openCatchup() {
+    var cur = currentChannel();
+    if (!cur || !CATCHUP_CH.test(cur.name)) { toast('這台沒有回看  No catch-up on this channel'); return; }
+    var rows = scheduleRows();
+    var at = 0;
+    for (var i = 0; i < rows.length; i++) { if (rows[i].live) { at = i; } }
+    state.panel = { kind: 'catchup', rows: rows, index: rows.length ? Math.max(0, at - 1) : 0 };
+    drawCatchup();
+  }
+
+  function drawCatchup() {
+    var p = state.panel;
+    var old = state.app.querySelector('.etv-list');
+    if (old) { old.parentNode.removeChild(old); }
+    var box = el('div', 'etv-list');
+    var day = scheduleDay();
+    var h = el('h2', '', 'CATCH-UP');
+    h.appendChild(el('small', '', (day ? day.label : '') + '  ◀ ▶ 換日 Day'));
+    box.appendChild(h);
+    if (!p.rows.length) { box.appendChild(el('div', 'etv-empty', '找不到節目表。Couldn\'t find this channel\'s schedule.')); }
+    var first = Math.max(0, Math.min(p.index - 4, p.rows.length - 9));
+    for (var i = first; i < Math.min(p.rows.length, first + 9); i++) {
+      var r = p.rows[i];
+      var it = el('div', 'etv-item' + (i === p.index ? ' etv-focus' : ''), r.title + (r.live ? '  · LIVE' : ''));
+      it.insertBefore(el('i', 'etv-n', r.time), it.firstChild);
+      box.appendChild(it);
+    }
+    state.app.appendChild(box);
+  }
+
+  function catchupKey(code) {
+    var p = state.panel, n = p.rows.length;
+    if (code === K.UP && n) { p.index = Math.max(0, p.index - 1); drawCatchup(); }
+    else if (code === K.DOWN && n) { p.index = Math.min(n - 1, p.index + 1); drawCatchup(); }
+    else if (code === K.LEFT || code === K.RIGHT) {
+      var day = scheduleDay(), b = day && (code === K.LEFT ? day.prev : day.next);
+      if (b) {
+        b.click();
+        setTimeout(function () {
+          if (state.panel && state.panel.kind === 'catchup') { state.panel.rows = scheduleRows(); state.panel.index = 0; drawCatchup(); }
+        }, window.__etvTestShort ? 10 : 1200);
+      }
+    } else if (code === K.ENTER && n) {
+      var r = p.rows[p.index];
+      closePanel();
+      r.btn.click();
+      toast((r.live ? '直播 Live  ' : '回看 Catch-up  ') + r.time + '  ' + r.title, 3500);
+      showInfo();
+    } else if (code === K.BACK || code === K.ESC || code === K.YELLOW) { closePanel(); }
+    return true;
+  }
+
+  /* ---------- focus movement on forms and tiles ---------- */
+
+  function pickInDirection(fromRect, list, dir, exclude) {
+    var best = null, bestScore = Infinity;
+    for (var i = 0; i < list.length; i++) {
+      var n = list[i];
+      if (n === exclude) { continue; }
+      var r = rectOf(n), primary, ortho, overlap;
+      if (dir === 'right') {
+        if (r.cx <= fromRect.cx + 1 || r.right <= fromRect.right - 1) { continue; }
+        primary = Math.max(0, r.left - fromRect.right);
+        overlap = Math.min(r.bottom, fromRect.bottom) - Math.max(r.top, fromRect.top);
+        ortho = Math.abs(r.cy - fromRect.cy);
+      } else if (dir === 'left') {
+        if (r.cx >= fromRect.cx - 1 || r.left >= fromRect.left + 1) { continue; }
+        primary = Math.max(0, fromRect.left - r.right);
+        overlap = Math.min(r.bottom, fromRect.bottom) - Math.max(r.top, fromRect.top);
+        ortho = Math.abs(r.cy - fromRect.cy);
+      } else if (dir === 'down') {
+        if (r.cy <= fromRect.cy + 1 || r.bottom <= fromRect.bottom - 1) { continue; }
+        primary = Math.max(0, r.top - fromRect.bottom);
+        overlap = Math.min(r.right, fromRect.right) - Math.max(r.left, fromRect.left);
+        ortho = Math.abs(r.cx - fromRect.cx);
+      } else {
+        if (r.cy >= fromRect.cy - 1 || r.top >= fromRect.top + 1) { continue; }
+        primary = Math.max(0, fromRect.top - r.bottom);
+        overlap = Math.min(r.right, fromRect.right) - Math.max(r.left, fromRect.left);
+        ortho = Math.abs(r.cx - fromRect.cx);
+      }
+      var score = primary + ortho * (overlap > 0 ? 0.3 : 2.5);
+      if (score < bestScore) { bestScore = score; best = n; }
+    }
+    return best;
+  }
+
+  function appTargets() {
+    if (!state.app) { return []; }
+    return toArray(state.app.querySelectorAll('.etv-tile, .etv-form input, .etv-form .etv-btn'));
+  }
+
+  function focusApp(n) {
+    if (state.focused) { state.focused.classList.remove('etv-focus'); }
+    state.focused = n;
+    if (n) { n.classList.add('etv-focus'); }
+  }
+
+  function moveApp(dir) {
+    var list = appTargets();
+    if (!list.length) { return; }
+    if (!state.focused || !state.app.contains(state.focused)) { focusApp(list[0]); return; }
+    var next = pickInDirection(rectOf(state.focused), list, dir, state.focused);
+    if (next) { focusApp(next); }
+  }
+
+  function pressApp() {
+    var n = state.focused;
+    if (!n) { return; }
+    if (isTextInput(n)) { n.focus(); return; }   // opens the TV keyboard
+    if (n.__etvAction) { n.__etvAction(); }
+  }
+
+  function formButton(text, action, ghost) {
+    var b = el('div', 'etv-btn' + (ghost ? ' etv-ghost' : ''), text);
+    b.__etvAction = action;
+    return b;
+  }
+
+  /* ---------- sign in (our form fills ELTA's) ---------- */
+
+  function showSignin() {
+    state.mode = 'signin';
+    stopPlayback();
+    var app = makeApp('solid');
+    topBar(app, 'signin', -1);
+    var form = el('div', 'etv-form');
+    form.appendChild(el('h1', '', '登入 Sign in'));
+    form.appendChild(el('p', '', '用你的 ELTA 帳號登入一次就好。Sign in once with your ELTA account.'));
+    var email = el('input');
+    email.type = 'email';
+    email.placeholder = 'Email';
+    email.setAttribute('autocomplete', 'username');
+    var pass = el('input');
+    pass.type = 'password';
+    pass.placeholder = '密碼 Password';
+    pass.setAttribute('autocomplete', 'current-password');
+    form.appendChild(email);
+    form.appendChild(pass);
+    var msg = el('div', 'etv-msg', '');
+    form.appendChild(formButton('登入 Sign in', function () { submitSignin(email, pass, msg); }));
+    form.appendChild(formButton('改用 ELTA 原登入頁 Use ELTA\'s sign-in page', showPage, true));
+    form.appendChild(msg);
+    app.appendChild(form);
+    footer(app, [['OK', '輸入 Type'], ['Back', '指南 Guide']]);
+    focusApp(email);
+  }
+
+  function setNativeValue(input, value) {
+    // Frameworks like React and Vue only notice a value set through the native setter.
+    var desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+    if (desc && desc.set) { desc.set.call(input, value); } else { input.value = value; }
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function eltaLoginFields() {
+    var notOurs = function (n) { return !state.app || !state.app.contains(n); };
+    var pw = toArray(document.querySelectorAll('input[type="password"]')).filter(notOurs)[0];
+    if (!pw) { return null; }
+    var scope = pw.form || document;
+    var user = toArray(scope.querySelectorAll('input[type="email"], input[type="text"], input[type="tel"], input:not([type])'))
+      .filter(notOurs)[0];
+    var submit = null;
+    var buttons = toArray(scope.querySelectorAll('button, input[type="submit"], a, [role="button"]')).filter(notOurs);
+    for (var i = 0; i < buttons.length; i++) {
+      var label = (buttons[i].textContent || buttons[i].value || '').replace(/\s+/g, '');
+      if (buttons[i].type === 'submit' || /^(登入|登录|Login|Signin|會員登入)$/i.test(label)) { submit = buttons[i]; break; }
+    }
+    return user ? { user: user, pw: pw, form: pw.form, submit: submit } : null;
+  }
+
+  function submitSignin(email, pass, msg) {
+    if (!email.value || !pass.value) { msg.textContent = '請輸入 Email 和密碼  Enter your email and password'; return; }
+    var f = eltaLoginFields();
+    if (!f) { msg.textContent = '找不到 ELTA 的登入欄位，請改用原登入頁  Use ELTA\'s sign-in page'; return; }
+    setNativeValue(f.user, email.value);
+    setNativeValue(f.pw, pass.value);
+    pass.value = '';          // don't keep the password on our screen
+    msg.textContent = '登入中…  Signing in…';
+    if (f.submit) { f.submit.click(); }
+    else if (f.form && f.form.requestSubmit) { f.form.requestSubmit(); }
+    else if (f.form) { f.form.submit(); }
+    setTimeout(function () {
+      if (state.mode === 'signin' && isLoginPage()) {
+        msg.textContent = '還沒登入成功，請改用 ELTA 原登入頁  Not signed in yet: try ELTA\'s sign-in page';
+      }
+    }, 10000);
+  }
+
+  /* ---------- My team (a word searched on ELTA, kept on the TV) ---------- */
+
+  function showTeamForm() {
+    state.mode = 'team';
+    var app = makeApp('solid');
+    topBar(app, 'replays', -1);
+    var form = el('div', 'etv-form');
+    form.appendChild(el('h1', '', '我的球隊 My team'));
+    form.appendChild(el('p', '', '輸入 ELTA 標題裡的隊名，例如「利物浦」。Type the team name as ELTA writes it.'));
+    var input = el('input');
+    input.type = 'text';
+    input.placeholder = '隊名 Team';
+    input.value = store('team') || '';
+    form.appendChild(input);
+    var msg = el('div', 'etv-msg', '');
+    form.appendChild(formButton('儲存 Save', function () {
+      var t = trim(input.value);
+      if (!t) { msg.textContent = '請輸入隊名  Type a team name'; return; }
+      store('team', t);
+      if (state.rep) { state.rep.team = null; }
+      state.r.row = R_TEAM; state.r.cols[R_TEAM] = 0;
+      showReplays(true);
+      loadTeam(t, function (vids) { repData().team = vids; repaintReplays(); });
+    }));
+    if (store('team')) {
+      form.appendChild(formButton('移除球隊 Remove team', function () {
+        try { window.localStorage.removeItem('etv.team'); } catch (e) { /* ignore */ }
+        if (state.rep) { state.rep.team = null; }
+        showReplays(true);
+      }, true));
+    }
+    form.appendChild(msg);
+    app.appendChild(form);
+    footer(app, [['OK', '輸入 Type'], ['Back', '重播 Replays']]);
+    focusApp(input);
+  }
+
+  /* ---------- ELTA's own page (Blue) ---------- */
+
+  var CLICKABLE = 'a[href], button, input, select, textarea, [role="button"], [role="link"], [onclick], [tabindex]:not([tabindex="-1"])';
+
+  function showPage() {
+    state.mode = 'page';
+    closePanel();
+    lower();
+    if (state.startTimer) { clearTimeout(state.startTimer); }
+    var app = document.getElementById('etv-app');
+    if (app) { app.parentNode.removeChild(app); }
+    state.app = null;
+    document.documentElement.classList.remove('etv-on');
+    var b = el('div', '', 'ELTA 原網頁 · Back 回到 myELTA');
+    b.id = 'etv-badge';
+    document.body.appendChild(b);
+    state.focused = null;
+    movePage('down');
+  }
+
+  function leavePage() {
+    var b = document.getElementById('etv-badge');
+    if (b) { b.parentNode.removeChild(b); }
+    if (state.focused) { state.focused.classList.remove('etv-pagefocus'); }
+    state.focused = null;
+    route();
+  }
+
+  function pageTargets() {
+    return toArray(document.querySelectorAll(CLICKABLE)).filter(function (n) {
+      return n.id !== 'etv-badge' && isVisible(n);
+    });
+  }
+
+  function movePage(dir) {
+    var list = pageTargets();
+    if (!list.length) { return; }
+    var cur = state.focused;
+    var fresh = !cur || !document.documentElement.contains(cur);
+    var next = fresh ? list[0] : pickInDirection(rectOf(cur), list, dir, cur);
+    if (!next) {
+      if (dir === 'down') { window.scrollBy(0, 300); }
+      if (dir === 'up') { window.scrollBy(0, -300); }
+      return;
+    }
+    if (cur) { cur.classList.remove('etv-pagefocus'); }
+    state.focused = next;
+    next.classList.add('etv-pagefocus');
+    if (next.scrollIntoViewIfNeeded) { next.scrollIntoViewIfNeeded(true); } else if (next.scrollIntoView) { next.scrollIntoView(false); }
+  }
+
+  function pressPage() {
+    var n = state.focused;
+    if (!n) { return; }
+    if (isTextInput(n) || n.tagName.toLowerCase() === 'select') { n.focus(); return; }
+    n.click();
+  }
+
+  /* ---------- keys ---------- */
+
+  function onKey(e) {
+    if (handle(e.keyCode)) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.stopImmediatePropagation) { e.stopImmediatePropagation(); }
+    }
+  }
+
+  function pageKey(code, typing, active) {
+    if (code === K.BACK || code === K.ESC || code === K.BLUE) {
+      if (typing) { active.blur(); return true; }
+      leavePage();
+      return true;
+    }
+    if (typing && (code === K.LEFT || code === K.RIGHT || code === K.ENTER)) { return false; }
+    if (code === K.LEFT) { movePage('left'); return true; }
+    if (code === K.RIGHT) { movePage('right'); return true; }
+    if (code === K.UP) { if (typing) { active.blur(); } movePage('up'); return true; }
+    if (code === K.DOWN) { if (typing) { active.blur(); } movePage('down'); return true; }
+    if (code === K.ENTER) { pressPage(); return true; }
+    return false;
+  }
+
+  function formKey(code, typing, active) {
+    if (code === K.BACK || code === K.ESC) {
+      if (typing) { active.blur(); return true; }
+      if (state.mode === 'team') { showReplays(true); } else { go(HOME_PATH); }
+      return true;
+    }
+    if (typing && (code === K.LEFT || code === K.RIGHT) && active.value) { return false; }
+    if (typing && code === K.ENTER) { active.blur(); moveApp('down'); return true; }
+    if (code === K.LEFT) { moveApp('left'); return true; }
+    if (code === K.RIGHT) { moveApp('right'); return true; }
+    if (code === K.UP) { if (typing) { active.blur(); } moveApp('up'); return true; }
+    if (code === K.DOWN) { if (typing) { active.blur(); } moveApp('down'); return true; }
+    if (code === K.ENTER) { pressApp(); return true; }
+    return true;
+  }
+
+  function playerKey(code) {
+    var vod = state.mode === 'vod';
+    if (code === K.ENTER) {
+      if (!state.playing && state.needsOk) { var v0 = mainVideo(); if (v0) { tryPlay(v0); } }
+      else if (vod) { togglePlay(); }
+      else { openDock(); }
+      return true;
+    }
+    if (code === K.PLAYPAUSE) { togglePlay(); return true; }
+    if (code === K.PLAY) { var v1 = mainVideo(); if (v1) { tryPlay(v1); } showInfo(); return true; }
+    if (code === K.PAUSE) { var v2 = mainVideo(); if (v2) { v2.pause(); } showInfo(); return true; }
+    if (code === K.RW) { seek(-10); return true; }
+    if (code === K.FF) { seek(30); return true; }
+    if (vod) {
+      if (code === K.LEFT) { seek(-10); return true; }
+      if (code === K.RIGHT) { seek(10); return true; }
+      if (code === K.UP || code === K.DOWN) { showInfo(); return true; }
+      if (code === K.BACK || code === K.ESC || code === K.STOP) { go(HOME_PATH + '#replays'); return true; }
+      return true;
+    }
+    if (code === K.UP) { zap(-1); return true; }
+    if (code === K.DOWN) { zap(1); return true; }
+    if (code === K.RED) { openDock(); return true; }
+    if (code === K.LEFT || code === K.RIGHT) { showInfo(); return true; }
+    if (code === K.BACK || code === K.ESC || code === K.STOP) { go(HOME_PATH); return true; }
+    return true;
+  }
+
+  function handle(code) {
+    var active = document.activeElement;
+    var typing = isTextInput(active);
+
+    if (state.mode === 'page') { return pageKey(code, typing, active); }
+
+    if (state.panel) {
+      if (state.panel.kind === 'dock') { return dockKey(code); }
+      if (state.panel.kind === 'catchup') { return catchupKey(code); }
+      if (state.panel.kind === 'versions') { return versionsKey(code); }
+    }
+
+    // Keys that work on every one of our screens
+    if (code >= 48 && code <= 57 && !typing) { digit(String(code - 48)); return true; }
+    if (code === K.CH_UP) { zap(-1); return true; }
+    if (code === K.CH_DOWN) { zap(1); return true; }
+    if (code === K.GREEN) {
+      var last = store(state.mode === 'player' ? 'prev' : 'last');
+      if (last && last.path && last.path !== playPathOf(path())) {
+        playChannel(findChannel(last.path) || { path: last.path, name: last.name, num: '' });
+      } else if (state.mode === 'player') { showInfo(); }
+      else { toast('還沒有看過的頻道  Nothing watched yet'); }
+      return true;
+    }
+    if (code === K.YELLOW) {
+      if (state.mode === 'player' && state.playing) { openCatchup(); }
+      else if (state.mode === 'home') { showReplays(); }
+      else { go(HOME_PATH); }
+      return true;
+    }
+    if (code === K.BLUE) { showPage(); return true; }
+
+    var onTiles = appTargets().length > 0;
+    if ((state.mode === 'player' || state.mode === 'vod') && !onTiles) { return playerKey(code); }
+    if (state.mode === 'home') {
+      if (code === K.BACK || code === K.ESC) { toast('按遙控器的 Exit 離開  Press Exit to leave'); return true; }
+      homeKey(code);
+      return true;
+    }
+    if (state.mode === 'replays') { replaysKey(code); return true; }
+    return formKey(code, typing, active);  // sign in, My team, "video didn't start"
+  }
+
+  /* ---------- start ---------- */
+
+  function route() {
+    closePanel();
+    if (isPlayPage()) { showPlayer(false); }
+    else if (isVodPage()) { showPlayer(true); }
+    else if (isLoginPage()) { showSignin(); }
+    else if (/replays/.test(window.location.hash || '')) { showReplays(); }
+    else { showHome(); }
+    refreshChannels(function () { if (state.mode === 'home') { showHome(true); } });
+    loadGuide(function (g) {
+      state.guide = g;
+      if (state.mode === 'home') { showHome(true); }
+      if (state.mode === 'player') { updateLiveStrip(); }
+    });
+  }
+
+  function start() {
+    addStyles();
+    window.addEventListener('keydown', onKey, true);
+    route();
+    setInterval(function () {
+      var c = document.getElementById('etv-clock');
+      if (c) { c.textContent = clock(); }
+      if (state.mode !== 'player' && state.mode !== 'vod' && state.mode !== 'page') { stopPlayback(); }
+      // Keep the guide current: re-read it when the cache runs out.
+      if (state.mode === 'home' && !cached('guide', FRESH_MS)) {
+        loadGuide(function (g) { state.guide = g; if (state.mode === 'home') { showHome(true); } });
+      }
+    }, 30000);
+  }
+
+  // Take the screen over as early as possible so ELTA's page never flashes up.
+  if (document.documentElement) { document.documentElement.classList.add('etv-on'); addStyles(); }
+  if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', start); } else { start(); }
+
+  window.__eltaTv.handle = handle;
+  window.__eltaTv.state = state;
+})();

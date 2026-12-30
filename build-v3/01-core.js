@@ -1,0 +1,164 @@
+/*
+ * myELTA 3.0 (TizenBrew site module for Samsung Tizen TVs)
+ * Unofficial personal viewer. Not made by or affiliated with ELTA.
+ *
+ * Injected into https://eltaott.tv/ on every page load. It hides ELTA's own
+ * website and draws its own TV screens on top:
+ *   - Guide: tonight's featured match, then a timeline of channels (now / next).
+ *   - Replays: full matches per league, highlights, 2-day catch-up and My team.
+ *     Sections are read from ELTA each time, so new leagues and cups show up.
+ *   - Player: ELTA's video full screen with this module's own overlays.
+ *   - Sign in: the module's own form, which fills in ELTA's sign-in form.
+ * Blue shows ELTA's real page for the rare fix only it can do (Back returns).
+ *
+ * Written in ES5 so it runs on older Tizen web engines.
+ */
+(function () {
+  'use strict';
+  if (window.__eltaTv) { return; }
+  try { if (window.self !== window.top) { return; } } catch (e) { return; } // top page only
+  window.__eltaTv = { version: '3.0.0' };
+
+  var K = {
+    LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
+    BACK: 10009, ESC: 27,
+    PLAYPAUSE: 10252, PLAY: 415, PAUSE: 19, STOP: 413, FF: 417, RW: 412,
+    CH_UP: 427, CH_DOWN: 428,
+    RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406
+  };
+  var HOME_PATH = '/channel/';
+  var PLAY_PATH = /\/channel\/play\/\d+\/\d+/;
+  var VOD_PATH = /\/(sports|drama|world)\/play\/\d+\/\d+\/\d+|\/activity_area_[^\/]+\/vod\/[^\/]+\/\d+\/\d+/;
+  var LOGIN_PATH = /\/member\/(login|signin)/;
+  var SPORTS = /體育|MAX|sport/i;
+  var CATCHUP_CH = /體育\s*\d+\s*台|體育\s*MAX\s*\d+\s*台/;
+  var FOOTBALL = /英超|西甲|德甲|義甲|意甲|法甲|歐冠|歐霸|歐會|蘇超|足總盃|聯賽盃|歐國聯|世界盃|歐青|超級盃|社區盾|荷甲|葡超|UEFA|FIFA/;
+  var FALLBACK_CHANNELS = [
+    { path: '/channel/play/101/1', name: '體育1台' },
+    { path: '/channel/play/105/5', name: '體育2台' },
+    { path: '/channel/play/110/6', name: '體育3台' },
+    { path: '/channel/play/115/92', name: '體育4台' },
+    { path: '/channel/play/102/3', name: '影劇台' },
+    { path: '/channel/play/103/2', name: '綜合台' },
+    { path: '/channel/play/104/4', name: '寵物運動台' }
+  ];
+  var START_TIMEOUT_MS = window.__etvTestStartTimeout || 25000; // how long to wait for the video
+  var FRESH_MS = 5 * 60 * 1000;                                  // lists are re-read after this
+  var GUIDE_ROWS = 5;
+  var VOLT = '#C6FF00';
+
+  var state = {
+    mode: null,          // 'home' | 'replays' | 'player' | 'vod' | 'signin' | 'team' | 'page'
+    app: null,           // our root element
+    focused: null,       // focused element in form screens, or in page mode
+    panel: null,         // overlay list in the player or replays
+    playing: false,
+    watchSaved: [],
+    needsOk: false,
+    infoTimer: null,
+    toastTimer: null,
+    digits: '',
+    digitTimer: null,
+    startTimer: null,
+    poll: null,
+    guide: null,         // { rows:[...], featured:{...} }
+    g: { zone: 'grid', tab: 0, row: 0, col: 0, top: 0 },
+    r: { zone: 'rows', tab: 1, row: 0, cols: {}, league: 0 },
+    rep: null            // replays data
+  };
+
+  /* ---------- helpers ---------- */
+
+  function toArray(list) { return Array.prototype.slice.call(list || []); }
+  function path() { return window.location.pathname; }
+  function isPlayPage() { return PLAY_PATH.test(path()); }
+  function isVodPage() { return VOD_PATH.test(path()); }
+  function isLoginPage() { return LOGIN_PATH.test(path()); }
+  function playPathOf(href) { var m = PLAY_PATH.exec(href || ''); return m ? m[0] : null; }
+  function go(url) {
+    if (typeof window.__etvTestNavigate === 'function') { window.__etvTestNavigate(url); return; } // tests only
+    window.location.href = url;
+  }
+  function trim(s) { return (s || '').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, ''); }
+
+  function store(key, value) {
+    try {
+      if (value === undefined) { return JSON.parse(window.localStorage.getItem('etv.' + key)); }
+      window.localStorage.setItem('etv.' + key, JSON.stringify(value));
+    } catch (e) { return null; }
+    return value;
+  }
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) { n.className = cls; }
+    if (text !== undefined && text !== null) { n.textContent = text; }
+    return n;
+  }
+
+  function rectOf(n) {
+    var r = n.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom,
+      width: r.width, height: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+  }
+
+  function isVisible(n) {
+    if (!n || !n.getBoundingClientRect || n.disabled) { return false; }
+    var r = n.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) { return false; }
+    var cs = window.getComputedStyle(n);
+    return !(cs.visibility === 'hidden' || cs.display === 'none' || parseFloat(cs.opacity) === 0 || n.type === 'hidden');
+  }
+
+  function isTextInput(n) {
+    if (!n || !n.tagName) { return false; }
+    var t = n.tagName.toLowerCase();
+    if (t === 'textarea') { return true; }
+    if (t !== 'input') { return false; }
+    return ['text', 'email', 'password', 'search', 'tel', 'number', 'url'].indexOf((n.type || 'text').toLowerCase()) !== -1;
+  }
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function now() { return typeof window.__etvTestNow === 'number' ? window.__etvTestNow : Date.now(); }
+  function clock(t) { var d = new Date(t || now()); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  function dateLine() {
+    var d = new Date(now());
+    var wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
+    var mo = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()];
+    return wd + ' ' + d.getDate() + ' ' + mo;
+  }
+
+  // "21:30" today, near now: a time more than 12 hours ahead is taken as yesterday's.
+  function timeToday(hhmm) {
+    var m = /(\d{1,2}):(\d{2})/.exec(hhmm || '');
+    if (!m) { return null; }
+    var d = new Date(now());
+    d.setHours(parseInt(m[1], 10), parseInt(m[2], 10), 0, 0);
+    var t = d.getTime();
+    if (t - now() > 12 * 3600 * 1000) { t -= 24 * 3600 * 1000; }
+    if (now() - t > 12 * 3600 * 1000) { t += 24 * 3600 * 1000; }
+    return t;
+  }
+
+  // GET a page of ELTA's own site and parse it. Calls back (doc or null).
+  function fetchDoc(url, done) {
+    var xhr;
+    try { xhr = new XMLHttpRequest(); xhr.open('GET', url, true); } catch (e) { done(null); return; }
+    xhr.timeout = 15000;
+    xhr.onload = function () {
+      var doc = null;
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try { doc = new DOMParser().parseFromString(xhr.responseText, 'text/html'); } catch (e) { doc = null; }
+      }
+      done(doc);
+    };
+    xhr.onerror = xhr.ontimeout = function () { done(null); };
+    xhr.send();
+  }
+
+  // Cache that's re-read after a few minutes, so lists always reflect ELTA now.
+  function cached(key, maxAge) {
+    var c = store(key);
+    return c && c.at && (now() - c.at) < maxAge ? c.data : null;
+  }
+  function keep(key, data) { store(key, { at: now(), data: data }); return data; }

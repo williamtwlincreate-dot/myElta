@@ -1,0 +1,128 @@
+# myELTA 3 (Samsung TV, TizenBrew module)
+
+> myELTA is an unofficial personal viewer. It is not made by or affiliated with
+> ELTA (愛爾達), uses no ELTA logos, and needs your own ELTA subscription.
+
+myELTA opens ELTA.TV (eltaott.tv) on the Samsung TV but **hides ELTA's website
+completely**. You only see myELTA's own screens, built for the remote:
+
+- **Guide (home):** tonight's big match in a scoreboard panel with its kick-off
+  time in big numerals, then a timeline of channels (sports first) with what's
+  on now and next, and a line for the current time. Focus is solid volt.
+- **Replays:** full matches by league, highlights, 2-day catch-up on the sports
+  channels, and My team. Leagues and matches are read from ELTA every time you
+  open Replays (at most 5 minutes old), so new cups, rounds and matches appear
+  by themselves. Versions of one match (原音, 數據視角, 球員特寫視角, 無廣告版 …)
+  are grouped under one card.
+- **Player:** the video full screen. OK opens a guide dock at the bottom to
+  switch channel; Yellow opens catch-up for the channel you're on.
+- **Sign in:** a simple Email + Password screen that fills in ELTA's own
+  sign-in form behind the scenes.
+
+There are no live scores (your choice). The video itself is ELTA's own player,
+because playback and copy protection have to stay ELTA's.
+
+## Files
+
+- `package.json`: the module description TizenBrew reads (version 3.0.0).
+- `dist/userScript.js`: the whole app (plain ES5). It's built by joining the
+  files in `build-v3/` in order: `cat build-v3/0*.js > dist/userScript.js`.
+- `tests/remote-keys.test.js`: desktop tests of every screen and key against
+  stand-in pages shaped like ELTA's (`npm install jsdom`, then
+  `TZ=Asia/Taipei node tests/remote-keys.test.js dist/userScript.js`).
+- `mockups-v6/`: the chosen design (6A guide, 6B-replays-v2 Floodlight, 6C player).
+- `REPLAYS.md`: what ELTA offers for replays and how myELTA finds it.
+
+## Install from your Mac
+
+You already have the TizenBrew installer (`tizenbrew/TizenBrewInstaller-macos-x64`)
+and the empty `myELTA/` folder in `1_myELTA`. The TV and Mac must be on the same
+network.
+
+### 1. Put myELTA on GitHub (public)
+
+TizenBrew downloads modules through jsDelivr, which only serves public GitHub
+repos, so the repo has to be public. Nothing personal is in it.
+
+1. Copy `package.json` and `dist/` (and optionally the rest) into `myELTA/`.
+2. Create a public GitHub repo, for example `myELTA`, and push the folder.
+3. Tag it `3.0.0` and push the tag:
+   ```
+   git tag 3.0.0 && git push origin 3.0.0
+   ```
+
+Your module name is then `gh/<your-github-user>/myELTA@3.0.0`.
+
+### 2. Turn on developer mode on the TV
+
+1. On the TV, open Apps, then press 1 2 3 4 5 (on a Smart Remote, use the 123
+   button for the number pad).
+2. Turn Developer mode On and enter the Mac's IP as Host PC IP: `192.168.0.127`.
+3. Restart the TV fully: hold the power button until the Samsung logo shows.
+
+### 3. Install TizenBrew
+
+1. Run `TizenBrewInstaller-macos-x64` on the Mac (if macOS blocks it, open it
+   from Finder with Control-click > Open).
+2. Press Install TizenBrew. It finds the TV and makes the signing certificate.
+3. Your TV is a 2026 model (Tizen 7 or newer), so it asks you to sign in to a
+   Samsung account for the certificate. That sign-in is yours to do.
+4. TizenBrew appears in the TV's Apps.
+
+### 4. Add myELTA
+
+1. Open TizenBrew, open its Module Manager and add a module.
+2. Type `gh/<your-github-user>/myELTA@3.0.0`.
+3. Open myELTA from TizenBrew's list.
+4. Sign in once: Up to the tabs, pick 登入 Sign in, press OK on Email to type
+   with the TV keyboard, then Password, then Sign in. The TV counts as one of
+   ELTA's 4 devices. If it doesn't sign in, pick "Use ELTA's sign-in page" for
+   that one time (Back returns to myELTA).
+
+## Remote control
+
+| Key | Guide | Replays | Watching live | Watching a replay |
+|---|---|---|---|---|
+| Arrows | Up / Down: channel. Left / Right: now / next. Up past the top: the big match, then the tabs | Up / Down: rows. Left / Right: browse a row. On the league row, Left / Right switches league | Up / Down: change channel. Left / Right: show the info strip | Left / Right: back / forward 10 s |
+| OK | Watch (on "next" it tells you the start time) | Play (a match with versions shows the Versions list) | Open the guide dock (Up / Down, OK to switch, Back closes) | Pause / play |
+| Rewind / FF | | | Back 10 s / forward 30 s | Back 10 s / forward 30 s |
+| Number keys | Go to that channel (1 = 體育1台, two digits for 10+) | Same | Same | Same |
+| CH up / down | Previous / next channel | Same | Same | Same |
+| Back | (Press Exit to leave) | Guide | Guide | Replays |
+| Play / Pause | | | Pause or resume | Pause or resume |
+| Green | Last channel | Last channel | The channel before | Last channel |
+| Yellow | Replays | Guide | Catch-up for this channel (last 2 days; Left / Right changes day) | Guide |
+| Red | Top of the guide | Full matches row | Guide dock | |
+| Blue | ELTA's own page, only to fix a problem (Back returns) | Same | Same | Same |
+
+Catch-up works on 體育1–4台 and 體育MAX1–10台 only (that's what your plan
+covers). In Replays, the Catch-up row opens the channel straight into its
+schedule.
+
+My team: in Replays, go down to My team, press OK on the star card and type the
+team as ELTA writes it (for example 利物浦). myELTA then searches ELTA for that
+team's replays each time Replays opens.
+
+## Updating
+
+Change files, bump `version` in `package.json`, push, tag (for example `3.0.1`),
+and change the module name in TizenBrew to the new tag.
+
+## What hasn't been tested yet
+
+ELTA blocks video outside Taiwan, and this was built outside Taiwan, so no video
+has played through myELTA yet. The screens and keys pass all the desktop tests
+against stand-in pages copied from ELTA's real page structure (read while you
+were signed in), but nothing has run on the TV itself. Check in this order:
+
+1. **The guide shows channels and what's on.** If titles are missing, the
+   channel names still show and OK still plays.
+2. **A sports channel plays full screen with sound.** This is the one that
+   matters. If it's black or says the device isn't supported, ELTA's player
+   doesn't work on the TV's web engine and nothing in myELTA can change that.
+3. **Replays lists leagues and matches, and one plays.** If Replays says it
+   couldn't read the lists, ELTA has moved its 足球VIP or 賽事影音 links; tell
+   me and I'll adjust.
+4. **Yellow in the player shows catch-up**, and a 回看 programme plays.
+5. **No ELTA menus or pop-ups show.** If ELTA puts a message over the video
+   (for example the device limit), press Blue to read it, then Back.
