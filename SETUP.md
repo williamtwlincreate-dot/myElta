@@ -1,4 +1,4 @@
-# myELTA 3.0.1 (Samsung TV, TizenBrew module)
+# myELTA 3.0.3 (Samsung TV, TizenBrew module)
 
 > myELTA is an unofficial personal viewer. It is not made by or affiliated with
 > ELTA (愛爾達), uses no ELTA logos, and needs your own ELTA subscription.
@@ -17,15 +17,16 @@ completely**. You only see myELTA's own screens, built for the remote:
 - **Player:** the video full screen. Left / Right change channel; Up / Down
   (or OK, or Red) open a guide dock at the bottom; Yellow opens catch-up for
   the channel you're on.
-- **Sign in:** a simple Email + Password screen that fills in ELTA's own
-  sign-in form behind the scenes.
+- **帳號 Account:** shows 已登入 Signed in (and the account's email or name when
+  ELTA's page shows it). When you're signed out it shows a simple Email +
+  Password screen that fills in ELTA's own sign-in form behind the scenes.
 
 There are no live scores (your choice). The video itself is ELTA's own player,
 because playback and copy protection have to stay ELTA's.
 
 ## Files
 
-- `package.json`: the module description TizenBrew reads (version 3.0.1).
+- `package.json`: the module description TizenBrew reads (version 3.0.3).
 - `dist/userScript.js`: the whole app (plain ES5). It's built by joining the
   files in `build-v3/` in order: `cat build-v3/0*.js > dist/userScript.js`.
 - `tests/remote-keys.test.js`: desktop tests of every screen and key against
@@ -75,7 +76,7 @@ Your module name is then `gh/<your-github-user>/myELTA@3.0.0`.
 1. Open TizenBrew, open its Module Manager and add a module.
 2. Type `gh/<your-github-user>/myELTA@3.0.0`.
 3. Open myELTA from TizenBrew's list.
-4. Sign in once: Up to the tabs, pick 登入 Sign in, press OK on Email to type
+4. Sign in once: Up to the tabs, pick 帳號 Account, press OK on Email to type
    with the TV keyboard, then Password, then Sign in. The TV counts as one of
    ELTA's 4 devices. If it doesn't sign in, pick "Use ELTA's sign-in page" for
    that one time (Back returns to myELTA).
@@ -84,10 +85,10 @@ Your module name is then `gh/<your-github-user>/myELTA@3.0.0`.
 
 | Key | 直播 LIVE | Replays | Watching live | Watching a replay |
 |---|---|---|---|---|
-| Arrows | Up / Down: channel. Left / Right: now / next. Up past the top: the big match, then the tabs | Up / Down: rows. Left / Right: browse a row. On the league row, Left / Right switches league | Left / Right: change channel. Up / Down: open the guide dock and move through it (OK switches, Back closes) | Left / Right: back / forward 10 s |
-| OK | Watch (on "next" it tells you the start time) | Play (a match with versions shows the Versions list) | Open the guide dock | Pause / play |
-| Rewind / FF | | | Back 10 s / forward 30 s | Back 10 s / forward 30 s |
-| Number keys | Go to that channel (1 = 體育1台, two digits for 10+) | Same | Same | Same |
+| Arrows | Up / Down: channel. Left / Right: now / next. Up past the top: the big match, then the tabs | Up / Down: rows. Left / Right: browse a row. On the league row, Left / Right switches league | Left / Right: change channel. Up / Down: open the guide dock and move through it (OK switches, Back closes) | Left / Right: move the bar's thumb (10 s steps, faster the longer you press); it jumps when you stop, or press OK. Up / Down: ±5 min |
+| OK | Watch (on "next" it tells you the start time) | Play (a match with versions shows the Versions list) | Open the guide dock | Pause / play (or confirm the bar) |
+| Rewind / FF | | | Back 10 s / forward 30 s | Same as Left / Right |
+| Number keys | Go to that channel (1 = 體育1台, two digits for 10+) | Same | Same | Jump to that minute (6 7 = 67:00) |
 | CH up / down | Previous / next channel | Same | Same | Same |
 | Back | (Press Exit to leave) | 直播 LIVE | 直播 LIVE | Replays |
 | Play / Pause | | | Pause or resume | Pause or resume |
@@ -104,15 +105,29 @@ My team: in Replays, go down to My team, press OK on the star card and type the
 team as ELTA writes it (for example 利物浦). myELTA then searches ELTA for that
 team's replays each time Replays opens.
 
-Typing (sign in, My team): press OK on a field to open the TV keyboard. While it's
+Seeking in a replay: a bar along the bottom shows where you are, the total time and a
+volt thumb. Left / Right move the thumb (each press goes further: 10 s, then 30 s, then
+1 min, then 3 min). The video jumps when you stop pressing, or straight away with OK.
+The bar fades a few seconds later, and stays up while paused.
+
+Team crests: myELTA shows each team's crest beside its name when ELTA's own football
+pages show one (its 戰績表 standings and 轉播表 schedule). It reads them once a day.
+Teams ELTA shows no crest for stay text only.
+
+Typing (Account sign-in, My team): press OK on a field to open the TV keyboard. While it's
 open every key belongs to the keyboard. Press its Done (完成) to move to the next
 field, or Back to just close it.
 
 ## Updating
 
-From 3.0.0 to 3.0.1: replace `package.json` and `dist/userScript.js`, commit, then
-`git tag 3.0.1 && git push && git push origin 3.0.1`, and change the module in TizenBrew to
-`gh/williamtwlincreate-dot/myElta@3.0.1`.
+From 3.0.1 (or 3.0.2) to 3.0.3: replace `package.json`, `dist/userScript.js`, the
+`build-v3/` files, `tests/` and this guide, commit, then
+`git tag 3.0.3 && git push && git push origin 3.0.3`, and change the module in TizenBrew to
+`gh/williamtwlincreate-dot/myElta@3.0.3`. Set it as auto-launch again afterwards
+(gear > 自動啟動設定).
+
+3.0.3 adds: the 帳號 Account tab (replaces 登入 Sign in), plus everything in 3.0.2
+(replay seek bar and minute jumps, team crests).
 
 
 Change files, bump `version` in `package.json`, push, tag (for example `3.0.1`),

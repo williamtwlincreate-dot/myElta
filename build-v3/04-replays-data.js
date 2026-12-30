@@ -186,3 +186,95 @@
       done(keep('team.' + team, vids));
     });
   }
+
+  /* ---------- team crests (taken from ELTA's own football pages) ---------- */
+
+  // ELTA's standings (戰績表) and schedule pages show each team's crest beside its name.
+  // myELTA reads those pages once a day, keeps "team name -> picture address" on the TV,
+  // and shows the same pictures. A team ELTA shows no crest for stays text only.
+
+  function absUrl(src) {
+    var a = document.createElement('a');
+    a.href = src;
+    return a.href;
+  }
+
+  function teamKey(name) { return trim(name).replace(/\s+/g, ''); }
+
+  function looksLikeTeam(t) {
+    return t.length >= 2 && t.length <= 14 && /[\u4e00-\u9fff]/.test(t) && !/VS|\d{2}:\d{2}|│|更多|精華/.test(t) &&
+      !/^\d+$/.test(t);
+  }
+
+  function ownText(n) {
+    var t = '';
+    for (var c = n.firstChild; c; c = c.nextSibling) { if (c.nodeType === 3) { t += c.nodeValue; } }
+    return trim(t);
+  }
+
+  function harvestCrests(doc, map) {
+    var n = 0;
+    toArray(doc.querySelectorAll('img')).forEach(function (img) {
+      var src = img.getAttribute('data-src') || img.getAttribute('data-original') || img.getAttribute('data-lazy') || img.getAttribute('src');
+      if (!src || /^data:/.test(src)) { return; }
+      var p = img.parentElement, name = '';
+      if (p) { name = ownText(p); }
+      if (!looksLikeTeam(name) && img.nextElementSibling) { name = trim(img.nextElementSibling.textContent); }
+      if (!looksLikeTeam(name) && p && !trim(p.textContent) && p.nextElementSibling) { name = trim(p.nextElementSibling.textContent); }
+      if (!looksLikeTeam(name)) { return; }
+      var k = teamKey(name);
+      if (!map[k]) { n++; }
+      map[k] = absUrl(src);
+    });
+    return n;
+  }
+
+  function crestMap() { return store('crestMap') || {}; }
+
+  // Once a day: the 足球VIP page, its 戰績表 (standings) and 轉播表 (schedule) pages.
+  function loadCrests(done) {
+    if (cached('crestsAt', 24 * 3600 * 1000)) { if (done) { done(false); } return; }
+    var map = crestMap(), found = 0;
+    found += harvestCrests(document, map);
+    var finish = function () {
+      store('crestMap', map);
+      keep('crestsAt', true);
+      if (done) { done(found > 0); }
+    };
+    fetchDoc('/', function (doc) {
+      var vip = doc ? linkBy(doc, /足球\s*VIP/i, null) : null;
+      if (!vip) { vip = linkBy(document, /足球\s*VIP/i, null); }
+      if (!vip) { finish(); return; }
+      fetchDoc(vip, function (d1) {
+        if (!d1) { finish(); return; }
+        found += harvestCrests(d1, map);
+        var pages = [linkBy(d1, /戰績表/, /\/battle_table\//), linkBy(d1, /轉播表/, /\/schedule\//)].filter(function (u) { return u; });
+        var next = function (k) {
+          if (k >= pages.length) { finish(); return; }
+          fetchDoc(pages[k], function (d2) { if (d2) { found += harvestCrests(d2, map); } next(k + 1); });
+        };
+        next(0);
+      });
+    });
+  }
+
+  function crest(name) {
+    var src = crestMap()[teamKey(name || '')];
+    if (!src) { return null; }
+    var img = el('img', 'etv-crest');
+    img.alt = '';
+    img.onerror = function () { if (img.parentNode) { img.parentNode.removeChild(img); } };
+    img.src = src;
+    return img;
+  }
+
+  // "[crest] 曼聯 vs 桑德蘭 [crest]" as page elements; plain text when not a match.
+  function matchNode(p) {
+    var span = el('span');
+    if (!p.home) { span.textContent = p.title; return span; }
+    var a = crest(p.home), b = crest(p.away);
+    if (a) { span.appendChild(a); }
+    span.appendChild(document.createTextNode(p.home + ' vs ' + p.away));
+    if (b) { span.appendChild(b); }
+    return span;
+  }

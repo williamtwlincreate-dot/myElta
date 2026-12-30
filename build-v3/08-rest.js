@@ -66,15 +66,72 @@
     return b;
   }
 
-  /* ---------- sign in (our form fills ELTA's) ---------- */
+  /* ---------- account: signed in, or sign in (our form fills ELTA's) ---------- */
+
+  // The Account tab. Signed in: show it right here. Signed out: ELTA's sign-in page,
+  // where our form takes over. Not known yet: ask ELTA's front page, then decide.
+  function openAccount() {
+    noteSignIn(document);
+    if (state.signedIn === true) { showAccount(); return; }
+    if (state.signedIn === false) { go('/member/login'); return; }
+    showAccount('checking');
+    fetchDoc('/', function (doc) {
+      if (state.mode !== 'account') { return; }
+      if (doc && !state.account) { state.account = accountName(doc); }
+      if (state.signedIn === false) { go('/member/login'); return; }
+      showAccount(state.signedIn === true ? null : 'unknown');
+    });
+  }
+
+  function leaveAccount() {
+    if (path() === HOME_PATH) { showHome(); } else { go(HOME_PATH); }
+  }
+
+  function showAccount(how) {
+    state.mode = 'account';
+    stopPlayback();
+    var app = makeApp('solid');
+    topBar(app, 'account', -1);
+    var form = el('div', 'etv-form');
+    form.appendChild(el('h1', '', '帳號 Account'));
+    if (how === 'checking') {
+      form.appendChild(el('div', 'etv-acct', '檢查中…  Checking…'));
+    } else if (how === 'unknown') {
+      form.appendChild(el('div', 'etv-acct etv-acct-unsure', '看不出是否已登入  Couldn\'t tell if you\'re signed in'));
+      form.appendChild(el('p', '', '如果直播能看，就是已登入。If live channels play, you\'re signed in.'));
+      form.appendChild(formButton('登入 Sign in', function () { go('/member/login'); }));
+      form.appendChild(formButton('回直播 Back to LIVE', leaveAccount, true));
+    } else {
+      if (!state.account) { state.account = accountName(document); }
+      form.appendChild(el('div', 'etv-acct', '✓ 已登入  Signed in'));
+      form.appendChild(el('p', 'etv-acctname', state.account ? state.account : '已用你的 ELTA 帳號登入。Signed in with your ELTA account.'));
+      form.appendChild(formButton('回直播 Back to LIVE', leaveAccount));
+      form.appendChild(formButton('重播 Replays', function () { if (path() === HOME_PATH) { showReplays(); } else { go(HOME_PATH + '#replays'); } }, true));
+    }
+    app.appendChild(form);
+    footer(app, [['OK', '選擇 Select'], ['Back', '直播 LIVE']]);
+    var first = appTargets()[0];
+    if (first) { focusApp(first); }
+    if (!how && !state.account && !state.accountAsked) {
+      // ELTA's header may only say who you are on its front page.
+      state.accountAsked = true;
+      fetchDoc('/', function (doc) {
+        var name = accountName(doc);
+        if (name && state.mode === 'account') { state.account = name; showAccount(); }
+      });
+    }
+  }
 
   function showSignin() {
+    noteSignIn(document);
+    if (state.signedIn === true) { showAccount(); return; }   // already signed in: don't ask again
     state.mode = 'signin';
     stopPlayback();
     var app = makeApp('solid');
-    topBar(app, 'signin', -1);
+    topBar(app, 'account', -1);
     var form = el('div', 'etv-form');
-    form.appendChild(el('h1', '', '登入 Sign in'));
+    form.appendChild(el('h1', '', '帳號 Account'));
+    form.appendChild(el('div', 'etv-acct etv-acct-out', '未登入  Not signed in'));
     form.appendChild(el('p', '', '用你的 ELTA 帳號登入一次就好。Sign in once with your ELTA account.'));
     var email = el('input');
     email.type = 'email';
@@ -93,6 +150,15 @@
     app.appendChild(form);
     footer(app, [['OK', '輸入 Type'], ['Back', '直播 LIVE']]);
     focusApp(email);
+    // ELTA may draw its header after we start; if it then says signed in, show that instead.
+    var looks = 0;
+    var relook = function () {
+      if (state.mode !== 'signin' || document.activeElement === email || document.activeElement === pass || email.value) { return; }
+      noteSignIn(document);
+      if (state.signedIn === true) { showAccount(); return; }
+      if (++looks < 3) { setTimeout(relook, window.__etvTestShort ? 20 : 1500); }
+    };
+    setTimeout(relook, window.__etvTestShort ? 20 : 1500);
   }
 
   function setNativeValue(input, value) {
@@ -165,6 +231,8 @@
     var checks = 0;
     var check = function () {
       if (state.mode !== 'signin' || !isLoginPage()) { return; }
+      noteSignIn(document);
+      if (state.signedIn === true) { showAccount(); toast('已登入  Signed in'); return; }
       checks++;
       var said = eltaMessage();
       if (said) {
@@ -308,7 +376,7 @@
     if (code === K.BACK || code === K.ESC) {
       if (typing) { active.blur(); return true; }
       if (justTyped()) { return true; }
-      if (state.mode === 'team') { showReplays(true); } else { go(HOME_PATH); }
+      if (state.mode === 'team') { showReplays(true); } else if (state.mode === 'account') { leaveAccount(); } else { go(HOME_PATH); }
       return true;
     }
     if (typing && (code === K.LEFT || code === K.RIGHT) && active.value) { return false; }
@@ -333,12 +401,10 @@
     if (code === K.PLAYPAUSE) { togglePlay(); return true; }
     if (code === K.PLAY) { var v1 = mainVideo(); if (v1) { tryPlay(v1); } showInfo(); return true; }
     if (code === K.PAUSE) { var v2 = mainVideo(); if (v2) { v2.pause(); } showInfo(); return true; }
-    if (code === K.RW) { seek(-10); return true; }
-    if (code === K.FF) { seek(30); return true; }
+    if (vod && vodKey(code)) { return true; }
+    if (code === K.RW) { seekNow(-10); return true; }
+    if (code === K.FF) { seekNow(30); return true; }
     if (vod) {
-      if (code === K.LEFT) { seek(-10); return true; }
-      if (code === K.RIGHT) { seek(10); return true; }
-      if (code === K.UP || code === K.DOWN) { showInfo(); return true; }
       if (code === K.BACK || code === K.ESC || code === K.STOP) { go(HOME_PATH + '#replays'); return true; }
       return true;
     }
@@ -352,7 +418,13 @@
 
   function handle(code) {
     var active = document.activeElement;
-    var typing = isTextInput(active);
+    // ELTA's own hidden page can hold focus in one of its fields (its header search box).
+    // Only our own fields count as typing; a hidden ELTA field is let go so keys reach us.
+    if (isTextInput(active) && state.mode !== 'page' && !(state.app && state.app.contains(active))) {
+      try { active.blur(); } catch (e) { /* ignore */ }
+      active = document.activeElement;
+    }
+    var typing = isTextInput(active) && (state.mode === 'page' || !!(state.app && state.app.contains(active)));
 
     // While a text field is focused the TV keyboard is up: every key belongs to it
     // (arrows move on the keyboard, OK types a letter). Only its Done / Cancel keys and
@@ -376,7 +448,8 @@
     }
 
     // Keys that work on every one of our screens
-    if (code >= 48 && code <= 57 && !typing) { digit(String(code - 48)); return true; }
+    if (code >= 48 && code <= 57 && state.mode === 'vod' && !appTargets().length) { seekDigit(String(code - 48)); return true; }
+    if (code >= 48 && code <= 57) { digit(String(code - 48)); return true; }
     if (code === K.CH_UP) { zap(-1); return true; }
     if (code === K.CH_DOWN) { zap(1); return true; }
     if (code === K.GREEN) {
@@ -417,6 +490,11 @@
     else if (/replays/.test(window.location.hash || '')) { showReplays(); }
     else { showHome(); }
     refreshChannels(function () { if (state.mode === 'home') { showHome(true); } });
+    loadCrests(function (changed) {
+      if (!changed) { return; }
+      if (state.mode === 'home') { showHome(true); }
+      if (state.mode === 'replays') { showReplays(true); }
+    });
     loadGuide(function (g) {
       state.guide = g;
       if (state.mode === 'home') { showHome(true); }

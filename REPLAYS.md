@@ -114,3 +114,15 @@ offers each time, not use the series ids listed above (those are examples only).
     "systematic, regular, or bulk retrieval of data" without written consent. Not used.
   - ESPN's terms weren't checked; treat that feed as unofficial too.
   - Recommendation: API-Football is the only option checked that clearly permits this use.
+
+## Team crests (3.0.2)
+
+- Source: ELTA's own pages. The 足球VIP page's schedule cards and its 戰績表 (standings,
+  tabs 義甲 / 英超 / 德甲 / 法甲 / UEFA歐冠) and 轉播表 pages put a crest image beside each
+  team name. myELTA reads those pages once a day on the TV and keeps "team name -> image
+  address". No crest files are stored in the repo and no outside source is used.
+- Coverage: the teams ELTA shows crests for. The standings cover 義甲, 英超, 德甲, 法甲
+  and the 歐冠 league phase if ELTA's page includes every tab's table in its HTML (only the
+  義甲 tab was confirmed from here); the schedule adds the teams playing that week
+  (蘇超, 歐霸, 歐會 etc.). Anything else stays text only.
+- Names match because the guide and replay titles use ELTA's own Chinese team names.

@@ -1,5 +1,5 @@
 /*
- * myELTA 3.0.1 (TizenBrew site module for Samsung Tizen TVs)
+ * myELTA 3.0.3 (TizenBrew site module for Samsung Tizen TVs)
  * Unofficial personal viewer. Not made by or affiliated with ELTA.
  *
  * Injected into https://eltaott.tv/ on every page load. It hides ELTA's own
@@ -8,7 +8,8 @@
  *   - Replays: full matches per league, highlights, 2-day catch-up and My team.
  *     Sections are read from ELTA each time, so new leagues and cups show up.
  *   - Player: ELTA's video full screen with this module's own overlays.
- *   - Sign in: the module's own form, which fills in ELTA's sign-in form.
+ *   - Account: shows that you're signed in (and as whom, when ELTA's page says),
+ *     or the module's own sign-in form, which fills in ELTA's sign-in form.
  * Blue shows ELTA's real page for the rare fix only it can do (Back returns).
  *
  * Written in ES5 so it runs on older Tizen web engines.
@@ -17,7 +18,7 @@
   'use strict';
   if (window.__eltaTv) { return; }
   try { if (window.self !== window.top) { return; } } catch (e) { return; } // top page only
-  window.__eltaTv = { version: '3.0.1' };
+  window.__eltaTv = { version: '3.0.3' };
 
   var K = {
     LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
@@ -49,7 +50,7 @@
   var VOLT = '#C6FF00';
 
   var state = {
-    mode: null,          // 'home' | 'replays' | 'player' | 'vod' | 'signin' | 'team' | 'page'
+    mode: null,          // 'home' | 'replays' | 'player' | 'vod' | 'signin' | 'account' | 'team' | 'page'
     app: null,           // our root element
     focused: null,       // focused element in form screens, or in page mode
     panel: null,         // overlay list in the player or replays
@@ -59,6 +60,8 @@
     infoTimer: null,
     toastTimer: null,
     digits: '',
+    minDigits: '',       // minute typed in a replay
+    seek: null,          // seek preview in a replay
     digitTimer: null,
     startTimer: null,
     poll: null,
@@ -66,7 +69,9 @@
     g: { zone: 'grid', tab: 0, row: 0, col: 0, top: 0 },
     r: { zone: 'rows', tab: 1, row: 0, cols: {}, league: 0 },
     rep: null,           // replays data
-    signedIn: null       // true / false / null (not known yet)
+    signedIn: null,      // true / false / null (not known yet)
+    account: '',         // the signed-in account, when ELTA's page shows it
+    accountAsked: false
   };
 
   /* ---------- helpers ---------- */
@@ -171,10 +176,39 @@
   // Returns true, false, or null when the page doesn't say.
   function signedIn(doc) {
     if (!doc || !doc.querySelector) { return null; }
-    if (doc.querySelector('a[href*="logout"]')) { return true; }
+    if (doc.querySelector('a[href*="logout"], a[href*="signout"]')) { return true; }
+    var links = toArray(doc.querySelectorAll('a, button'));
+    for (var j = 0; j < links.length; j++) {
+      if (state.app && state.app.contains(links[j])) { continue; }
+      if (/^(登出|會員登出|Logout|Log out|Sign out)$/i.test(trim(links[j].textContent))) { return true; }
+    }
     var as = toArray(doc.querySelectorAll('a[href*="/member/login"]'));
     for (var i = 0; i < as.length; i++) { if (trim(as[i].textContent) === '登入') { return false; } }
     return null;
+  }
+
+  // Which account is signed in, if ELTA's page says so: an email in the page header, a
+  // member-name element, or a greeting like 您好, Name. Returns '' when the page doesn't say.
+  var EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+  function accountName(doc) {
+    if (!doc || !doc.querySelectorAll) { return ''; }
+    var notOurs = function (n) { return !state.app || !state.app.contains(n); };
+    var heads = toArray(doc.querySelectorAll('header, nav, .header, #header, [class*="member"], [class*="user"]')).filter(notOurs);
+    for (var i = 0; i < heads.length; i++) {
+      var m = EMAIL.exec(heads[i].textContent || '');
+      if (m) { return m[0]; }
+    }
+    var named = toArray(doc.querySelectorAll('[class*="username"], [class*="user-name"], [class*="user_name"], [class*="nickname"], ' +
+      '[class*="member-name"], [class*="member_name"], [class*="memberName"], [class*="userName"], [id*="username"], [id*="nickname"]')).filter(notOurs);
+    for (var k = 0; k < named.length; k++) {
+      var t = trim(named[k].textContent);
+      if (t && t.length <= 40 && !/^(登入|登出|註冊)$/.test(t)) { return t; }
+    }
+    for (var h = 0; h < heads.length; h++) {
+      var g = /(?:您好|你好|歡迎|Hi|Hello)[\s,，:：!！]+([^\s,，!！|]{1,30})/i.exec(trim(heads[h].textContent));
+      if (g && !/^(登入|登出|註冊|會員)$/.test(g[1])) { return g[1]; }
+    }
+    return '';
   }
   function noteSignIn(doc) {
     var s = signedIn(doc);
@@ -204,6 +238,7 @@
       '#etv-app.etv-clear{background:transparent;pointer-events:none;}',
       '.etv-n{font-family:"EtvNum","Roboto Condensed","Arial Narrow",sans-serif;font-weight:800;letter-spacing:0;}',
       '.etv-grey{color:#8a8a8a;}',
+      '.etv-crest{display:inline-block;height:1.05em;width:auto;max-width:1.5em;vertical-align:-0.18em;margin:0 .3em;object-fit:contain;}',
 
       // Top bar
       '.etv-top{position:absolute;left:120px;right:120px;top:52px;height:70px;display:flex;align-items:center;z-index:5;}',
@@ -333,6 +368,21 @@
       '.etv-list .etv-item.etv-focus{background:' + VOLT + ';color:#000;}',
       '.etv-list .etv-item.etv-focus i{color:#000;}',
       '.etv-list .etv-empty{font-size:26px;color:#8a8a8a;margin:20px 40px;white-space:normal;}',
+      // Seek bar in replays (along the bottom, like a streaming app)
+      '.etv-seek{position:absolute;left:0;right:0;bottom:0;padding:120px 90px 44px;',
+      'background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.6) 40%,rgba(0,0,0,.92));}',
+      '.etv-seekhead{display:flex;align-items:baseline;margin-bottom:58px;}',
+      '.etv-seektitle{font-size:34px;font-weight:800;}',
+      '.etv-seeklbl{font-size:26px;font-weight:700;color:' + VOLT + ';margin-left:28px;}',
+      '.etv-seekrow{display:flex;align-items:center;}',
+      '.etv-seekline{position:relative;flex:1;height:8px;border-radius:4px;background:rgba(255,255,255,.28);}',
+      '.etv-played{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:#e6e6e6;}',
+      '.etv-ahead{position:absolute;top:0;bottom:0;background:' + VOLT + ';opacity:.55;}',
+      '.etv-seekmark{position:absolute;top:50%;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:15px;background:' + VOLT + ';',
+      'box-shadow:0 0 24px rgba(198,255,0,.7);}',
+      '.etv-seekt{position:absolute;bottom:42px;left:50%;transform:translateX(-50%);font-size:44px;color:#fff;white-space:nowrap;}',
+      '.etv-seekd{font-size:32px;color:#bebebe;margin-left:34px;}',
+      '.etv-seekhint{font-size:22px;color:#8a8a8a;margin-top:26px;}',
       '.etv-digits{position:absolute;top:50px;right:80px;font-size:96px;color:#000;background:' + VOLT + ';padding:0 30px;border-radius:16px;}',
 
       // Forms (sign in, team)
@@ -348,6 +398,9 @@
       'display:flex;align-items:center;justify-content:center;margin-bottom:18px;}',
       '.etv-form .etv-btn.etv-ghost{background:transparent;color:#bebebe;font-size:26px;font-weight:600;height:64px;}',
       '.etv-form .etv-btn.etv-focus{background:' + VOLT + ';color:#000;}',
+      '.etv-acct{font-size:34px;font-weight:800;color:' + VOLT + ';margin:6px 0 10px;}',
+      '.etv-acct.etv-acct-out,.etv-acct.etv-acct-unsure{color:#e6e6e6;}',
+      '.etv-form p.etv-acctname{font-size:30px;color:#fff;margin:0 0 34px;word-break:break-all;}',
       '.etv-form .etv-msg{font-size:26px;color:' + VOLT + ';min-height:34px;}',
       '.etv-tiles{text-align:center;margin-top:50px;}',
       '.etv-tile{display:inline-block;width:322px;height:110px;margin:0 11px;border-radius:20px;background:#141414;border:1.5px solid #343434;',
@@ -763,6 +816,98 @@
     });
   }
 
+  /* ---------- team crests (taken from ELTA's own football pages) ---------- */
+
+  // ELTA's standings (戰績表) and schedule pages show each team's crest beside its name.
+  // myELTA reads those pages once a day, keeps "team name -> picture address" on the TV,
+  // and shows the same pictures. A team ELTA shows no crest for stays text only.
+
+  function absUrl(src) {
+    var a = document.createElement('a');
+    a.href = src;
+    return a.href;
+  }
+
+  function teamKey(name) { return trim(name).replace(/\s+/g, ''); }
+
+  function looksLikeTeam(t) {
+    return t.length >= 2 && t.length <= 14 && /[\u4e00-\u9fff]/.test(t) && !/VS|\d{2}:\d{2}|│|更多|精華/.test(t) &&
+      !/^\d+$/.test(t);
+  }
+
+  function ownText(n) {
+    var t = '';
+    for (var c = n.firstChild; c; c = c.nextSibling) { if (c.nodeType === 3) { t += c.nodeValue; } }
+    return trim(t);
+  }
+
+  function harvestCrests(doc, map) {
+    var n = 0;
+    toArray(doc.querySelectorAll('img')).forEach(function (img) {
+      var src = img.getAttribute('data-src') || img.getAttribute('data-original') || img.getAttribute('data-lazy') || img.getAttribute('src');
+      if (!src || /^data:/.test(src)) { return; }
+      var p = img.parentElement, name = '';
+      if (p) { name = ownText(p); }
+      if (!looksLikeTeam(name) && img.nextElementSibling) { name = trim(img.nextElementSibling.textContent); }
+      if (!looksLikeTeam(name) && p && !trim(p.textContent) && p.nextElementSibling) { name = trim(p.nextElementSibling.textContent); }
+      if (!looksLikeTeam(name)) { return; }
+      var k = teamKey(name);
+      if (!map[k]) { n++; }
+      map[k] = absUrl(src);
+    });
+    return n;
+  }
+
+  function crestMap() { return store('crestMap') || {}; }
+
+  // Once a day: the 足球VIP page, its 戰績表 (standings) and 轉播表 (schedule) pages.
+  function loadCrests(done) {
+    if (cached('crestsAt', 24 * 3600 * 1000)) { if (done) { done(false); } return; }
+    var map = crestMap(), found = 0;
+    found += harvestCrests(document, map);
+    var finish = function () {
+      store('crestMap', map);
+      keep('crestsAt', true);
+      if (done) { done(found > 0); }
+    };
+    fetchDoc('/', function (doc) {
+      var vip = doc ? linkBy(doc, /足球\s*VIP/i, null) : null;
+      if (!vip) { vip = linkBy(document, /足球\s*VIP/i, null); }
+      if (!vip) { finish(); return; }
+      fetchDoc(vip, function (d1) {
+        if (!d1) { finish(); return; }
+        found += harvestCrests(d1, map);
+        var pages = [linkBy(d1, /戰績表/, /\/battle_table\//), linkBy(d1, /轉播表/, /\/schedule\//)].filter(function (u) { return u; });
+        var next = function (k) {
+          if (k >= pages.length) { finish(); return; }
+          fetchDoc(pages[k], function (d2) { if (d2) { found += harvestCrests(d2, map); } next(k + 1); });
+        };
+        next(0);
+      });
+    });
+  }
+
+  function crest(name) {
+    var src = crestMap()[teamKey(name || '')];
+    if (!src) { return null; }
+    var img = el('img', 'etv-crest');
+    img.alt = '';
+    img.onerror = function () { if (img.parentNode) { img.parentNode.removeChild(img); } };
+    img.src = src;
+    return img;
+  }
+
+  // "[crest] 曼聯 vs 桑德蘭 [crest]" as page elements; plain text when not a match.
+  function matchNode(p) {
+    var span = el('span');
+    if (!p.home) { span.textContent = p.title; return span; }
+    var a = crest(p.home), b = crest(p.away);
+    if (a) { span.appendChild(a); }
+    span.appendChild(document.createTextNode(p.home + ' vs ' + p.away));
+    if (b) { span.appendChild(b); }
+    return span;
+  }
+
   /* ---------- our UI root ---------- */
 
   function makeApp(look) {
@@ -778,7 +923,7 @@
     return app;
   }
 
-  var TABS = [['直播 LIVE', 'home'], ['重播 Replays', 'replays'], ['登入 Sign in', 'signin']];
+  var TABS = [['直播 LIVE', 'home'], ['重播 Replays', 'replays'], ['帳號 Account', 'account']];
 
   function topBar(app, current, focusTab) {
     var bar = el('div', 'etv-top');
@@ -868,7 +1013,9 @@
       var nb = block('etv-now' + (n ? ' etv-islive' : '') + (focusHere && opt.focusCol === 0 ? ' etv-focus' : ''), nStart, Math.min(nEnd, w1), w0);
       if (n) {
         var pm = parseMatch(n.title);
-        nb.appendChild(el('b', '', pm.home ? matchLine(pm) : n.title));
+        var nbT = el('b');
+        nbT.appendChild(matchNode(pm.home ? pm : { title: n.title }));
+        nb.appendChild(nbT);
         nb.appendChild(el('small', '', (pm.league ? pm.league + ' · ' : '') + (n.start ? clock(n.start) + (n.end ? '–' + clock(n.end) : '') : '現正播映')));
         nb.appendChild(liveMark());
       } else {
@@ -903,7 +1050,9 @@
     }
     var p = parseMatch(f.prog.title);
     box.appendChild(el('div', 'etv-label', f.live ? 'ON NOW' : 'TONIGHT\'S BIG MATCH'));
-    box.appendChild(el('div', 'etv-title', p.home ? matchLine(p) : f.prog.title));
+    var ft = el('div', 'etv-title');
+    ft.appendChild(matchNode(p.home ? p : { title: f.prog.title }));
+    box.appendChild(ft);
     box.appendChild(el('div', 'etv-meta', [p.league, p.round, f.row.ch.name].filter(function (x) { return x; }).join('  ·  ')));
     if (f.live && f.prog.start && f.prog.end) {
       var bar = el('div', 'etv-prog');
@@ -953,7 +1102,7 @@
       else if (code === K.ENTER) {
         var to = TABS[g.tab][1];
         if (to === 'replays') { showReplays(); return; }
-        if (to === 'signin') { go('/member/login'); return; }
+        if (to === 'account') { openAccount(); return; }
         g.zone = 'grid';
       }
       showHome(true);
@@ -1050,7 +1199,9 @@
     var c = el('div', 'etv-card ' + (cls || '') + (focus ? ' etv-focus' : ''));
     if (top) { c.appendChild(el('div', 'etv-top1 etv-n', top)); }
     if (badge) { c.appendChild(el('div', 'etv-badge2', badge)); }
-    c.appendChild(el('div', 'etv-big', big));
+    var bg = el('div', 'etv-big');
+    if (typeof big === 'string') { bg.textContent = big; } else { bg.appendChild(big); }
+    c.appendChild(bg);
     if (sub) { c.appendChild(el('div', 'etv-sub', sub)); }
     return c;
   }
@@ -1081,7 +1232,9 @@
       var p = hero.p;
       var lg = leagues()[r.league];
       ht.appendChild(el('div', 'etv-label', ['FULL MATCH', lg ? lg.short : p.league, p.round].filter(function (x) { return x; }).join('  ·  ')));
-      ht.appendChild(el('div', 'etv-title', matchLine(p)));
+      var htT = el('div', 'etv-title');
+      htT.appendChild(matchNode(p));
+      ht.appendChild(htT);
       ht.appendChild(el('div', 'etv-meta', [p.date, hero.versions.length + (hero.versions.length > 1 ? ' versions' : ' version')].filter(function (x) { return x; }).join('  ·  ')));
       var chips = el('div', 'etv-chips');
       hero.versions.forEach(function (v) { chips.appendChild(el('span', 'etv-chip', v.label)); });
@@ -1099,8 +1252,8 @@
         ht.appendChild(el('div', 'etv-meta', 'Loading ELTA\'s replay lists'));
       } else if (state.signedIn === false) {
         ht.appendChild(el('div', 'etv-title', '請先登入'));
-        ht.appendChild(el('div', 'etv-meta', '你還沒登入 ELTA。按 ▲ 到「登入 Sign in」，登入後回來按 OK。'));
-        ht.appendChild(el('div', 'etv-meta', 'You\'re not signed in. Go up to Sign in, then come back and press OK.'));
+        ht.appendChild(el('div', 'etv-meta', '你還沒登入 ELTA。按 ▲ 到「帳號 Account」，登入後回來按 OK。'));
+        ht.appendChild(el('div', 'etv-meta', 'You\'re not signed in. Go up to Account, Sign in, then come back and press OK.'));
       } else {
         ht.appendChild(el('div', 'etv-title', '重播清單讀不到'));
         ht.appendChild(el('div', 'etv-meta', 'Couldn\'t load ELTA\'s replay lists. Press OK to try again.'));
@@ -1125,7 +1278,7 @@
       var t1 = trackOf(R_FULL, col(R_FULL));
       groups.forEach(function (gm, i) {
         var pp = gm.p;
-        t1.appendChild(card('', pp.date, matchLine(pp), [pp.league, pp.round, gm.versions.length > 1 ? gm.versions.length + ' versions' : gm.versions[0].label]
+        t1.appendChild(card('', pp.date, matchNode(pp), [pp.league, pp.round, gm.versions.length > 1 ? gm.versions.length + ' versions' : gm.versions[0].label]
           .filter(function (x) { return x; }).join(' · '), '', focusRow === R_FULL && col(R_FULL) === i));
       });
       full.appendChild(t1);
@@ -1169,7 +1322,7 @@
     t4.appendChild(card('etv-plain', '★', team || '設定球隊', team ? '換球隊 Change team' : 'Set my team', '', focusRow === R_TEAM && col(R_TEAM) === 0));
     (d.team ? groupMatches(d.team) : []).forEach(function (gm, i) {
       var pp = gm.p;
-      t4.appendChild(card('', pp.date, matchLine(pp), [pp.league, pp.round].filter(function (x) { return x; }).join(' · '), '', focusRow === R_TEAM && col(R_TEAM) === i + 1));
+      t4.appendChild(card('', pp.date, matchNode(pp), [pp.league, pp.round].filter(function (x) { return x; }).join(' · '), '', focusRow === R_TEAM && col(R_TEAM) === i + 1));
     });
     mt.appendChild(t4);
     stack.appendChild(mt);
@@ -1248,7 +1401,7 @@
       else if (code === K.ENTER) {
         var to = TABS[r.tab][1];
         if (to === 'home') { showHome(); return true; }
-        if (to === 'signin') { go('/member/login'); return true; }
+        if (to === 'account') { openAccount(); return true; }
         r.zone = 'rows';
       }
       showReplays(true);
@@ -1535,13 +1688,148 @@
     showInfo();
   }
 
-  function seek(sec) {
+  /* ---------- seeking in replays ---------- */
+
+  // h:mm:ss or m:ss
+  function hms(sec) {
+    sec = Math.max(0, Math.floor(sec || 0));
+    var h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60;
+    return (h ? h + ':' + pad(m) : String(m)) + ':' + pad(s);
+  }
+
+  function canSeek(v) { return v && isFinite(v.duration) && v.duration > 0; }
+
+  // Seek bar: each press moves a preview; held or quick presses move further each time
+  // (10 s, then 30 s, then 1 min, then 3 min). The video jumps once you stop pressing.
+  function seekNudge(dir) {
+    var v = mainVideo();
+    if (!v) { return; }
+    if (!canSeek(v)) { seekNow(dir * 10); return; }
+    var t = Date.now(), s = state.seek;
+    if (!s || t - s.last > 800) { s = state.seek = { target: v.currentTime || 0, n: 0, dir: dir }; }
+    if (s.dir !== dir) { s.n = 0; s.dir = dir; }
+    s.n++;
+    var step = s.n <= 3 ? 10 : s.n <= 6 ? 30 : s.n <= 10 ? 60 : 180;
+    s.target = Math.max(0, Math.min(v.duration - 1, s.target + dir * step));
+    s.last = t;
+    s.label = (dir > 0 ? '▶▶ +' : '◀◀ -') + (step >= 60 ? step / 60 + ' 分 min' : step + ' 秒 s');
+    if (state.seekHide) { clearTimeout(state.seekHide); }
+    drawSeek();
+    commitSeekSoon(window.__etvTestShort ? 15 : 900);
+  }
+
+  function seekTo(sec, label) {
+    var v = mainVideo();
+    if (!canSeek(v)) { return; }
+    state.seek = { target: Math.max(0, Math.min(v.duration - 1, sec)), n: 0, dir: 0, last: Date.now(), label: label };
+    drawSeek();
+    commitSeekSoon(window.__etvTestShort ? 15 : 400);
+  }
+
+  function seekNow(sec) {
     var v = mainVideo();
     if (!v) { return; }
     try { v.currentTime = Math.max(0, (v.currentTime || 0) + sec); } catch (e) { /* ignore */ }
     toast((sec > 0 ? '+' : '') + sec + 's', 900);
     showInfo();
   }
+
+  function commitSeekSoon(ms) {
+    if (state.seekTimer) { clearTimeout(state.seekTimer); }
+    state.seekTimer = setTimeout(commitSeek, ms);
+  }
+
+  function commitSeek() {
+    var s = state.seek, v = mainVideo();
+    if (state.seekTimer) { clearTimeout(state.seekTimer); state.seekTimer = null; }
+    if (!s || !v) { return; }
+    try { v.currentTime = s.target; } catch (e) { /* ignore */ }
+    if (v.paused) { tryPlay(v); }
+    state.seek = null;
+    drawSeek();
+    fadeSeekLater(3000);
+  }
+
+  function hideSeek() {
+    var bar = state.app && state.app.querySelector('.etv-seek');
+    if (bar) { bar.parentNode.removeChild(bar); }
+  }
+
+  // Number keys in a replay: type the minute to jump to (e.g. 6 7 = 67:00).
+  function seekDigit(d) {
+    var v = mainVideo();
+    if (!canSeek(v)) { return; }
+    state.minDigits = (state.minDigits + d).slice(-3);
+    var min = parseInt(state.minDigits, 10);
+    state.seek = { target: Math.min(v.duration - 1, min * 60), n: 0, dir: 0, last: Date.now(), label: '跳到 Go to ' + min + ':00' };
+    drawSeek();
+    if (state.seekTimer) { clearTimeout(state.seekTimer); }
+    state.seekTimer = setTimeout(function () { state.minDigits = ''; commitSeek(); }, window.__etvTestShort ? 15 : 1500);
+  }
+
+  // Netflix-style bar along the bottom: the match title, the line with what you've watched,
+  // a volt thumb you move with Left / Right (its time shown above it), and the total time.
+  function drawSeek() {
+    var v = mainVideo();
+    if (!state.app || !canSeek(v)) { return; }
+    var s = state.seek, cur = v.currentTime || 0, target = s ? s.target : cur;
+    hideSeek();
+    var bar = el('div', 'etv-seek');
+    var head = el('div', 'etv-seekhead');
+    var tb = document.querySelector('#etv-info b');
+    head.appendChild(el('span', 'etv-seektitle', tb ? tb.textContent : ''));
+    if (s && s.label) { head.appendChild(el('span', 'etv-seeklbl', s.label)); }
+    if (v.paused && !s) { head.appendChild(el('span', 'etv-seeklbl', '❚❚ 暫停 Paused')); }
+    bar.appendChild(head);
+    var row = el('div', 'etv-seekrow');
+    var line = el('div', 'etv-seekline');
+    var played = el('i', 'etv-played');
+    played.style.width = (cur / v.duration * 100) + '%';
+    line.appendChild(played);
+    if (s) {
+      var ahead = el('i', 'etv-ahead');
+      var a = Math.min(cur, target), b = Math.max(cur, target);
+      ahead.style.left = (a / v.duration * 100) + '%';
+      ahead.style.width = ((b - a) / v.duration * 100) + '%';
+      line.appendChild(ahead);
+    }
+    var thumb = el('b', 'etv-seekmark');
+    thumb.style.left = (target / v.duration * 100) + '%';
+    thumb.appendChild(el('span', 'etv-n etv-seekt', hms(target)));
+    line.appendChild(thumb);
+    row.appendChild(line);
+    row.appendChild(el('span', 'etv-n etv-seekd', hms(v.duration)));
+    bar.appendChild(row);
+    bar.appendChild(el('div', 'etv-seekhint', '◀ ▶ 快轉（按住更快）  ·  OK 確定 / 暫停  ·  數字鍵 跳到分鐘  ·  ▲ ▼ ±5 分'));
+    state.app.appendChild(bar);
+  }
+
+  // Hide the bar a few seconds after the last move, but keep it while paused.
+  function fadeSeekLater(ms) {
+    if (state.seekHide) { clearTimeout(state.seekHide); }
+    state.seekHide = setTimeout(function () {
+      var v = mainVideo();
+      if (v && v.paused && !window.__etvTestShort) { return; }
+      hideSeek();
+    }, window.__etvTestShort ? 30 : ms);
+  }
+
+  function vodKey(code) {
+    if (code === K.LEFT || code === K.RW) { seekNudge(-1); return true; }
+    if (code === K.RIGHT || code === K.FF) { seekNudge(1); return true; }
+    if (code === K.UP) { var v1 = mainVideo(); if (v1) { seekTo((state.seek ? state.seek.target : v1.currentTime) + 300, '+5 分 min'); } return true; }
+    if (code === K.DOWN) { var v2 = mainVideo(); if (v2) { seekTo((state.seek ? state.seek.target : v2.currentTime) - 300, '-5 分 min'); } return true; }
+    if (code >= 48 && code <= 57) { seekDigit(String(code - 48)); return true; }
+    if (code === K.ENTER) {
+      if (state.seek) { commitSeek(); return true; }
+      togglePlay();
+      drawSeek();
+      fadeSeekLater(4000);
+      return true;
+    }
+    return false;
+  }
+
 
   /* ---------- player: OK opens the guide at the bottom ---------- */
 
@@ -1753,15 +2041,72 @@
     return b;
   }
 
-  /* ---------- sign in (our form fills ELTA's) ---------- */
+  /* ---------- account: signed in, or sign in (our form fills ELTA's) ---------- */
+
+  // The Account tab. Signed in: show it right here. Signed out: ELTA's sign-in page,
+  // where our form takes over. Not known yet: ask ELTA's front page, then decide.
+  function openAccount() {
+    noteSignIn(document);
+    if (state.signedIn === true) { showAccount(); return; }
+    if (state.signedIn === false) { go('/member/login'); return; }
+    showAccount('checking');
+    fetchDoc('/', function (doc) {
+      if (state.mode !== 'account') { return; }
+      if (doc && !state.account) { state.account = accountName(doc); }
+      if (state.signedIn === false) { go('/member/login'); return; }
+      showAccount(state.signedIn === true ? null : 'unknown');
+    });
+  }
+
+  function leaveAccount() {
+    if (path() === HOME_PATH) { showHome(); } else { go(HOME_PATH); }
+  }
+
+  function showAccount(how) {
+    state.mode = 'account';
+    stopPlayback();
+    var app = makeApp('solid');
+    topBar(app, 'account', -1);
+    var form = el('div', 'etv-form');
+    form.appendChild(el('h1', '', '帳號 Account'));
+    if (how === 'checking') {
+      form.appendChild(el('div', 'etv-acct', '檢查中…  Checking…'));
+    } else if (how === 'unknown') {
+      form.appendChild(el('div', 'etv-acct etv-acct-unsure', '看不出是否已登入  Couldn\'t tell if you\'re signed in'));
+      form.appendChild(el('p', '', '如果直播能看，就是已登入。If live channels play, you\'re signed in.'));
+      form.appendChild(formButton('登入 Sign in', function () { go('/member/login'); }));
+      form.appendChild(formButton('回直播 Back to LIVE', leaveAccount, true));
+    } else {
+      if (!state.account) { state.account = accountName(document); }
+      form.appendChild(el('div', 'etv-acct', '✓ 已登入  Signed in'));
+      form.appendChild(el('p', 'etv-acctname', state.account ? state.account : '已用你的 ELTA 帳號登入。Signed in with your ELTA account.'));
+      form.appendChild(formButton('回直播 Back to LIVE', leaveAccount));
+      form.appendChild(formButton('重播 Replays', function () { if (path() === HOME_PATH) { showReplays(); } else { go(HOME_PATH + '#replays'); } }, true));
+    }
+    app.appendChild(form);
+    footer(app, [['OK', '選擇 Select'], ['Back', '直播 LIVE']]);
+    var first = appTargets()[0];
+    if (first) { focusApp(first); }
+    if (!how && !state.account && !state.accountAsked) {
+      // ELTA's header may only say who you are on its front page.
+      state.accountAsked = true;
+      fetchDoc('/', function (doc) {
+        var name = accountName(doc);
+        if (name && state.mode === 'account') { state.account = name; showAccount(); }
+      });
+    }
+  }
 
   function showSignin() {
+    noteSignIn(document);
+    if (state.signedIn === true) { showAccount(); return; }   // already signed in: don't ask again
     state.mode = 'signin';
     stopPlayback();
     var app = makeApp('solid');
-    topBar(app, 'signin', -1);
+    topBar(app, 'account', -1);
     var form = el('div', 'etv-form');
-    form.appendChild(el('h1', '', '登入 Sign in'));
+    form.appendChild(el('h1', '', '帳號 Account'));
+    form.appendChild(el('div', 'etv-acct etv-acct-out', '未登入  Not signed in'));
     form.appendChild(el('p', '', '用你的 ELTA 帳號登入一次就好。Sign in once with your ELTA account.'));
     var email = el('input');
     email.type = 'email';
@@ -1780,6 +2125,15 @@
     app.appendChild(form);
     footer(app, [['OK', '輸入 Type'], ['Back', '直播 LIVE']]);
     focusApp(email);
+    // ELTA may draw its header after we start; if it then says signed in, show that instead.
+    var looks = 0;
+    var relook = function () {
+      if (state.mode !== 'signin' || document.activeElement === email || document.activeElement === pass || email.value) { return; }
+      noteSignIn(document);
+      if (state.signedIn === true) { showAccount(); return; }
+      if (++looks < 3) { setTimeout(relook, window.__etvTestShort ? 20 : 1500); }
+    };
+    setTimeout(relook, window.__etvTestShort ? 20 : 1500);
   }
 
   function setNativeValue(input, value) {
@@ -1852,6 +2206,8 @@
     var checks = 0;
     var check = function () {
       if (state.mode !== 'signin' || !isLoginPage()) { return; }
+      noteSignIn(document);
+      if (state.signedIn === true) { showAccount(); toast('已登入  Signed in'); return; }
       checks++;
       var said = eltaMessage();
       if (said) {
@@ -1995,7 +2351,7 @@
     if (code === K.BACK || code === K.ESC) {
       if (typing) { active.blur(); return true; }
       if (justTyped()) { return true; }
-      if (state.mode === 'team') { showReplays(true); } else { go(HOME_PATH); }
+      if (state.mode === 'team') { showReplays(true); } else if (state.mode === 'account') { leaveAccount(); } else { go(HOME_PATH); }
       return true;
     }
     if (typing && (code === K.LEFT || code === K.RIGHT) && active.value) { return false; }
@@ -2020,12 +2376,10 @@
     if (code === K.PLAYPAUSE) { togglePlay(); return true; }
     if (code === K.PLAY) { var v1 = mainVideo(); if (v1) { tryPlay(v1); } showInfo(); return true; }
     if (code === K.PAUSE) { var v2 = mainVideo(); if (v2) { v2.pause(); } showInfo(); return true; }
-    if (code === K.RW) { seek(-10); return true; }
-    if (code === K.FF) { seek(30); return true; }
+    if (vod && vodKey(code)) { return true; }
+    if (code === K.RW) { seekNow(-10); return true; }
+    if (code === K.FF) { seekNow(30); return true; }
     if (vod) {
-      if (code === K.LEFT) { seek(-10); return true; }
-      if (code === K.RIGHT) { seek(10); return true; }
-      if (code === K.UP || code === K.DOWN) { showInfo(); return true; }
       if (code === K.BACK || code === K.ESC || code === K.STOP) { go(HOME_PATH + '#replays'); return true; }
       return true;
     }
@@ -2039,7 +2393,13 @@
 
   function handle(code) {
     var active = document.activeElement;
-    var typing = isTextInput(active);
+    // ELTA's own hidden page can hold focus in one of its fields (its header search box).
+    // Only our own fields count as typing; a hidden ELTA field is let go so keys reach us.
+    if (isTextInput(active) && state.mode !== 'page' && !(state.app && state.app.contains(active))) {
+      try { active.blur(); } catch (e) { /* ignore */ }
+      active = document.activeElement;
+    }
+    var typing = isTextInput(active) && (state.mode === 'page' || !!(state.app && state.app.contains(active)));
 
     // While a text field is focused the TV keyboard is up: every key belongs to it
     // (arrows move on the keyboard, OK types a letter). Only its Done / Cancel keys and
@@ -2063,7 +2423,8 @@
     }
 
     // Keys that work on every one of our screens
-    if (code >= 48 && code <= 57 && !typing) { digit(String(code - 48)); return true; }
+    if (code >= 48 && code <= 57 && state.mode === 'vod' && !appTargets().length) { seekDigit(String(code - 48)); return true; }
+    if (code >= 48 && code <= 57) { digit(String(code - 48)); return true; }
     if (code === K.CH_UP) { zap(-1); return true; }
     if (code === K.CH_DOWN) { zap(1); return true; }
     if (code === K.GREEN) {
@@ -2104,6 +2465,11 @@
     else if (/replays/.test(window.location.hash || '')) { showReplays(); }
     else { showHome(); }
     refreshChannels(function () { if (state.mode === 'home') { showHome(true); } });
+    loadCrests(function (changed) {
+      if (!changed) { return; }
+      if (state.mode === 'home') { showHome(true); }
+      if (state.mode === 'replays') { showReplays(true); }
+    });
     loadGuide(function (g) {
       state.guide = g;
       if (state.mode === 'home') { showHome(true); }

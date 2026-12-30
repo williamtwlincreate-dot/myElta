@@ -1,5 +1,5 @@
 /*
- * myELTA 3.0.1 (TizenBrew site module for Samsung Tizen TVs)
+ * myELTA 3.0.3 (TizenBrew site module for Samsung Tizen TVs)
  * Unofficial personal viewer. Not made by or affiliated with ELTA.
  *
  * Injected into https://eltaott.tv/ on every page load. It hides ELTA's own
@@ -8,7 +8,8 @@
  *   - Replays: full matches per league, highlights, 2-day catch-up and My team.
  *     Sections are read from ELTA each time, so new leagues and cups show up.
  *   - Player: ELTA's video full screen with this module's own overlays.
- *   - Sign in: the module's own form, which fills in ELTA's sign-in form.
+ *   - Account: shows that you're signed in (and as whom, when ELTA's page says),
+ *     or the module's own sign-in form, which fills in ELTA's sign-in form.
  * Blue shows ELTA's real page for the rare fix only it can do (Back returns).
  *
  * Written in ES5 so it runs on older Tizen web engines.
@@ -17,7 +18,7 @@
   'use strict';
   if (window.__eltaTv) { return; }
   try { if (window.self !== window.top) { return; } } catch (e) { return; } // top page only
-  window.__eltaTv = { version: '3.0.1' };
+  window.__eltaTv = { version: '3.0.3' };
 
   var K = {
     LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
@@ -49,7 +50,7 @@
   var VOLT = '#C6FF00';
 
   var state = {
-    mode: null,          // 'home' | 'replays' | 'player' | 'vod' | 'signin' | 'team' | 'page'
+    mode: null,          // 'home' | 'replays' | 'player' | 'vod' | 'signin' | 'account' | 'team' | 'page'
     app: null,           // our root element
     focused: null,       // focused element in form screens, or in page mode
     panel: null,         // overlay list in the player or replays
@@ -59,6 +60,8 @@
     infoTimer: null,
     toastTimer: null,
     digits: '',
+    minDigits: '',       // minute typed in a replay
+    seek: null,          // seek preview in a replay
     digitTimer: null,
     startTimer: null,
     poll: null,
@@ -66,7 +69,9 @@
     g: { zone: 'grid', tab: 0, row: 0, col: 0, top: 0 },
     r: { zone: 'rows', tab: 1, row: 0, cols: {}, league: 0 },
     rep: null,           // replays data
-    signedIn: null       // true / false / null (not known yet)
+    signedIn: null,      // true / false / null (not known yet)
+    account: '',         // the signed-in account, when ELTA's page shows it
+    accountAsked: false
   };
 
   /* ---------- helpers ---------- */
@@ -171,10 +176,39 @@
   // Returns true, false, or null when the page doesn't say.
   function signedIn(doc) {
     if (!doc || !doc.querySelector) { return null; }
-    if (doc.querySelector('a[href*="logout"]')) { return true; }
+    if (doc.querySelector('a[href*="logout"], a[href*="signout"]')) { return true; }
+    var links = toArray(doc.querySelectorAll('a, button'));
+    for (var j = 0; j < links.length; j++) {
+      if (state.app && state.app.contains(links[j])) { continue; }
+      if (/^(登出|會員登出|Logout|Log out|Sign out)$/i.test(trim(links[j].textContent))) { return true; }
+    }
     var as = toArray(doc.querySelectorAll('a[href*="/member/login"]'));
     for (var i = 0; i < as.length; i++) { if (trim(as[i].textContent) === '登入') { return false; } }
     return null;
+  }
+
+  // Which account is signed in, if ELTA's page says so: an email in the page header, a
+  // member-name element, or a greeting like 您好, Name. Returns '' when the page doesn't say.
+  var EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+  function accountName(doc) {
+    if (!doc || !doc.querySelectorAll) { return ''; }
+    var notOurs = function (n) { return !state.app || !state.app.contains(n); };
+    var heads = toArray(doc.querySelectorAll('header, nav, .header, #header, [class*="member"], [class*="user"]')).filter(notOurs);
+    for (var i = 0; i < heads.length; i++) {
+      var m = EMAIL.exec(heads[i].textContent || '');
+      if (m) { return m[0]; }
+    }
+    var named = toArray(doc.querySelectorAll('[class*="username"], [class*="user-name"], [class*="user_name"], [class*="nickname"], ' +
+      '[class*="member-name"], [class*="member_name"], [class*="memberName"], [class*="userName"], [id*="username"], [id*="nickname"]')).filter(notOurs);
+    for (var k = 0; k < named.length; k++) {
+      var t = trim(named[k].textContent);
+      if (t && t.length <= 40 && !/^(登入|登出|註冊)$/.test(t)) { return t; }
+    }
+    for (var h = 0; h < heads.length; h++) {
+      var g = /(?:您好|你好|歡迎|Hi|Hello)[\s,，:：!！]+([^\s,，!！|]{1,30})/i.exec(trim(heads[h].textContent));
+      if (g && !/^(登入|登出|註冊|會員)$/.test(g[1])) { return g[1]; }
+    }
+    return '';
   }
   function noteSignIn(doc) {
     var s = signedIn(doc);

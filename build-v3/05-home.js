@@ -14,7 +14,7 @@
     return app;
   }
 
-  var TABS = [['直播 LIVE', 'home'], ['重播 Replays', 'replays'], ['登入 Sign in', 'signin']];
+  var TABS = [['直播 LIVE', 'home'], ['重播 Replays', 'replays'], ['帳號 Account', 'account']];
 
   function topBar(app, current, focusTab) {
     var bar = el('div', 'etv-top');
@@ -104,7 +104,9 @@
       var nb = block('etv-now' + (n ? ' etv-islive' : '') + (focusHere && opt.focusCol === 0 ? ' etv-focus' : ''), nStart, Math.min(nEnd, w1), w0);
       if (n) {
         var pm = parseMatch(n.title);
-        nb.appendChild(el('b', '', pm.home ? matchLine(pm) : n.title));
+        var nbT = el('b');
+        nbT.appendChild(matchNode(pm.home ? pm : { title: n.title }));
+        nb.appendChild(nbT);
         nb.appendChild(el('small', '', (pm.league ? pm.league + ' · ' : '') + (n.start ? clock(n.start) + (n.end ? '–' + clock(n.end) : '') : '現正播映')));
         nb.appendChild(liveMark());
       } else {
@@ -139,7 +141,9 @@
     }
     var p = parseMatch(f.prog.title);
     box.appendChild(el('div', 'etv-label', f.live ? 'ON NOW' : 'TONIGHT\'S BIG MATCH'));
-    box.appendChild(el('div', 'etv-title', p.home ? matchLine(p) : f.prog.title));
+    var ft = el('div', 'etv-title');
+    ft.appendChild(matchNode(p.home ? p : { title: f.prog.title }));
+    box.appendChild(ft);
     box.appendChild(el('div', 'etv-meta', [p.league, p.round, f.row.ch.name].filter(function (x) { return x; }).join('  ·  ')));
     if (f.live && f.prog.start && f.prog.end) {
       var bar = el('div', 'etv-prog');
@@ -189,7 +193,7 @@
       else if (code === K.ENTER) {
         var to = TABS[g.tab][1];
         if (to === 'replays') { showReplays(); return; }
-        if (to === 'signin') { go('/member/login'); return; }
+        if (to === 'account') { openAccount(); return; }
         g.zone = 'grid';
       }
       showHome(true);

@@ -54,7 +54,9 @@
     var c = el('div', 'etv-card ' + (cls || '') + (focus ? ' etv-focus' : ''));
     if (top) { c.appendChild(el('div', 'etv-top1 etv-n', top)); }
     if (badge) { c.appendChild(el('div', 'etv-badge2', badge)); }
-    c.appendChild(el('div', 'etv-big', big));
+    var bg = el('div', 'etv-big');
+    if (typeof big === 'string') { bg.textContent = big; } else { bg.appendChild(big); }
+    c.appendChild(bg);
     if (sub) { c.appendChild(el('div', 'etv-sub', sub)); }
     return c;
   }
@@ -85,7 +87,9 @@
       var p = hero.p;
       var lg = leagues()[r.league];
       ht.appendChild(el('div', 'etv-label', ['FULL MATCH', lg ? lg.short : p.league, p.round].filter(function (x) { return x; }).join('  ·  ')));
-      ht.appendChild(el('div', 'etv-title', matchLine(p)));
+      var htT = el('div', 'etv-title');
+      htT.appendChild(matchNode(p));
+      ht.appendChild(htT);
       ht.appendChild(el('div', 'etv-meta', [p.date, hero.versions.length + (hero.versions.length > 1 ? ' versions' : ' version')].filter(function (x) { return x; }).join('  ·  ')));
       var chips = el('div', 'etv-chips');
       hero.versions.forEach(function (v) { chips.appendChild(el('span', 'etv-chip', v.label)); });
@@ -103,8 +107,8 @@
         ht.appendChild(el('div', 'etv-meta', 'Loading ELTA\'s replay lists'));
       } else if (state.signedIn === false) {
         ht.appendChild(el('div', 'etv-title', '請先登入'));
-        ht.appendChild(el('div', 'etv-meta', '你還沒登入 ELTA。按 ▲ 到「登入 Sign in」，登入後回來按 OK。'));
-        ht.appendChild(el('div', 'etv-meta', 'You\'re not signed in. Go up to Sign in, then come back and press OK.'));
+        ht.appendChild(el('div', 'etv-meta', '你還沒登入 ELTA。按 ▲ 到「帳號 Account」，登入後回來按 OK。'));
+        ht.appendChild(el('div', 'etv-meta', 'You\'re not signed in. Go up to Account, Sign in, then come back and press OK.'));
       } else {
         ht.appendChild(el('div', 'etv-title', '重播清單讀不到'));
         ht.appendChild(el('div', 'etv-meta', 'Couldn\'t load ELTA\'s replay lists. Press OK to try again.'));
@@ -129,7 +133,7 @@
       var t1 = trackOf(R_FULL, col(R_FULL));
       groups.forEach(function (gm, i) {
         var pp = gm.p;
-        t1.appendChild(card('', pp.date, matchLine(pp), [pp.league, pp.round, gm.versions.length > 1 ? gm.versions.length + ' versions' : gm.versions[0].label]
+        t1.appendChild(card('', pp.date, matchNode(pp), [pp.league, pp.round, gm.versions.length > 1 ? gm.versions.length + ' versions' : gm.versions[0].label]
           .filter(function (x) { return x; }).join(' · '), '', focusRow === R_FULL && col(R_FULL) === i));
       });
       full.appendChild(t1);
@@ -173,7 +177,7 @@
     t4.appendChild(card('etv-plain', '★', team || '設定球隊', team ? '換球隊 Change team' : 'Set my team', '', focusRow === R_TEAM && col(R_TEAM) === 0));
     (d.team ? groupMatches(d.team) : []).forEach(function (gm, i) {
       var pp = gm.p;
-      t4.appendChild(card('', pp.date, matchLine(pp), [pp.league, pp.round].filter(function (x) { return x; }).join(' · '), '', focusRow === R_TEAM && col(R_TEAM) === i + 1));
+      t4.appendChild(card('', pp.date, matchNode(pp), [pp.league, pp.round].filter(function (x) { return x; }).join(' · '), '', focusRow === R_TEAM && col(R_TEAM) === i + 1));
     });
     mt.appendChild(t4);
     stack.appendChild(mt);
@@ -252,7 +256,7 @@
       else if (code === K.ENTER) {
         var to = TABS[r.tab][1];
         if (to === 'home') { showHome(); return true; }
-        if (to === 'signin') { go('/member/login'); return true; }
+        if (to === 'account') { openAccount(); return true; }
         r.zone = 'rows';
       }
       showReplays(true);

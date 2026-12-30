@@ -237,13 +237,148 @@
     showInfo();
   }
 
-  function seek(sec) {
+  /* ---------- seeking in replays ---------- */
+
+  // h:mm:ss or m:ss
+  function hms(sec) {
+    sec = Math.max(0, Math.floor(sec || 0));
+    var h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60;
+    return (h ? h + ':' + pad(m) : String(m)) + ':' + pad(s);
+  }
+
+  function canSeek(v) { return v && isFinite(v.duration) && v.duration > 0; }
+
+  // Seek bar: each press moves a preview; held or quick presses move further each time
+  // (10 s, then 30 s, then 1 min, then 3 min). The video jumps once you stop pressing.
+  function seekNudge(dir) {
+    var v = mainVideo();
+    if (!v) { return; }
+    if (!canSeek(v)) { seekNow(dir * 10); return; }
+    var t = Date.now(), s = state.seek;
+    if (!s || t - s.last > 800) { s = state.seek = { target: v.currentTime || 0, n: 0, dir: dir }; }
+    if (s.dir !== dir) { s.n = 0; s.dir = dir; }
+    s.n++;
+    var step = s.n <= 3 ? 10 : s.n <= 6 ? 30 : s.n <= 10 ? 60 : 180;
+    s.target = Math.max(0, Math.min(v.duration - 1, s.target + dir * step));
+    s.last = t;
+    s.label = (dir > 0 ? '▶▶ +' : '◀◀ -') + (step >= 60 ? step / 60 + ' 分 min' : step + ' 秒 s');
+    if (state.seekHide) { clearTimeout(state.seekHide); }
+    drawSeek();
+    commitSeekSoon(window.__etvTestShort ? 15 : 900);
+  }
+
+  function seekTo(sec, label) {
+    var v = mainVideo();
+    if (!canSeek(v)) { return; }
+    state.seek = { target: Math.max(0, Math.min(v.duration - 1, sec)), n: 0, dir: 0, last: Date.now(), label: label };
+    drawSeek();
+    commitSeekSoon(window.__etvTestShort ? 15 : 400);
+  }
+
+  function seekNow(sec) {
     var v = mainVideo();
     if (!v) { return; }
     try { v.currentTime = Math.max(0, (v.currentTime || 0) + sec); } catch (e) { /* ignore */ }
     toast((sec > 0 ? '+' : '') + sec + 's', 900);
     showInfo();
   }
+
+  function commitSeekSoon(ms) {
+    if (state.seekTimer) { clearTimeout(state.seekTimer); }
+    state.seekTimer = setTimeout(commitSeek, ms);
+  }
+
+  function commitSeek() {
+    var s = state.seek, v = mainVideo();
+    if (state.seekTimer) { clearTimeout(state.seekTimer); state.seekTimer = null; }
+    if (!s || !v) { return; }
+    try { v.currentTime = s.target; } catch (e) { /* ignore */ }
+    if (v.paused) { tryPlay(v); }
+    state.seek = null;
+    drawSeek();
+    fadeSeekLater(3000);
+  }
+
+  function hideSeek() {
+    var bar = state.app && state.app.querySelector('.etv-seek');
+    if (bar) { bar.parentNode.removeChild(bar); }
+  }
+
+  // Number keys in a replay: type the minute to jump to (e.g. 6 7 = 67:00).
+  function seekDigit(d) {
+    var v = mainVideo();
+    if (!canSeek(v)) { return; }
+    state.minDigits = (state.minDigits + d).slice(-3);
+    var min = parseInt(state.minDigits, 10);
+    state.seek = { target: Math.min(v.duration - 1, min * 60), n: 0, dir: 0, last: Date.now(), label: '跳到 Go to ' + min + ':00' };
+    drawSeek();
+    if (state.seekTimer) { clearTimeout(state.seekTimer); }
+    state.seekTimer = setTimeout(function () { state.minDigits = ''; commitSeek(); }, window.__etvTestShort ? 15 : 1500);
+  }
+
+  // Netflix-style bar along the bottom: the match title, the line with what you've watched,
+  // a volt thumb you move with Left / Right (its time shown above it), and the total time.
+  function drawSeek() {
+    var v = mainVideo();
+    if (!state.app || !canSeek(v)) { return; }
+    var s = state.seek, cur = v.currentTime || 0, target = s ? s.target : cur;
+    hideSeek();
+    var bar = el('div', 'etv-seek');
+    var head = el('div', 'etv-seekhead');
+    var tb = document.querySelector('#etv-info b');
+    head.appendChild(el('span', 'etv-seektitle', tb ? tb.textContent : ''));
+    if (s && s.label) { head.appendChild(el('span', 'etv-seeklbl', s.label)); }
+    if (v.paused && !s) { head.appendChild(el('span', 'etv-seeklbl', '❚❚ 暫停 Paused')); }
+    bar.appendChild(head);
+    var row = el('div', 'etv-seekrow');
+    var line = el('div', 'etv-seekline');
+    var played = el('i', 'etv-played');
+    played.style.width = (cur / v.duration * 100) + '%';
+    line.appendChild(played);
+    if (s) {
+      var ahead = el('i', 'etv-ahead');
+      var a = Math.min(cur, target), b = Math.max(cur, target);
+      ahead.style.left = (a / v.duration * 100) + '%';
+      ahead.style.width = ((b - a) / v.duration * 100) + '%';
+      line.appendChild(ahead);
+    }
+    var thumb = el('b', 'etv-seekmark');
+    thumb.style.left = (target / v.duration * 100) + '%';
+    thumb.appendChild(el('span', 'etv-n etv-seekt', hms(target)));
+    line.appendChild(thumb);
+    row.appendChild(line);
+    row.appendChild(el('span', 'etv-n etv-seekd', hms(v.duration)));
+    bar.appendChild(row);
+    bar.appendChild(el('div', 'etv-seekhint', '◀ ▶ 快轉（按住更快）  ·  OK 確定 / 暫停  ·  數字鍵 跳到分鐘  ·  ▲ ▼ ±5 分'));
+    state.app.appendChild(bar);
+  }
+
+  // Hide the bar a few seconds after the last move, but keep it while paused.
+  function fadeSeekLater(ms) {
+    if (state.seekHide) { clearTimeout(state.seekHide); }
+    state.seekHide = setTimeout(function () {
+      var v = mainVideo();
+      if (v && v.paused && !window.__etvTestShort) { return; }
+      hideSeek();
+    }, window.__etvTestShort ? 30 : ms);
+  }
+
+  function vodKey(code) {
+    if (code === K.LEFT || code === K.RW) { seekNudge(-1); return true; }
+    if (code === K.RIGHT || code === K.FF) { seekNudge(1); return true; }
+    if (code === K.UP) { var v1 = mainVideo(); if (v1) { seekTo((state.seek ? state.seek.target : v1.currentTime) + 300, '+5 分 min'); } return true; }
+    if (code === K.DOWN) { var v2 = mainVideo(); if (v2) { seekTo((state.seek ? state.seek.target : v2.currentTime) - 300, '-5 分 min'); } return true; }
+    if (code >= 48 && code <= 57) { seekDigit(String(code - 48)); return true; }
+    if (code === K.ENTER) {
+      if (state.seek) { commitSeek(); return true; }
+      togglePlay();
+      drawSeek();
+      fadeSeekLater(4000);
+      return true;
+    }
+    return false;
+  }
+
 
   /* ---------- player: OK opens the guide at the bottom ---------- */
 

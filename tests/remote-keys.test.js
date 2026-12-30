@@ -48,7 +48,11 @@ const channelPage = `<header><a href="/">ELTA</a><a href="/football2026">足球V
       <li><span>18:00</span><p>英超前瞻</p><a>回看</a></li>
       <li><span>19:30</span><p>12/30 英超 北港 VS 南城 第18輪</p><a>LIVE</a></li></ul></section>`;
 const front = `<nav><a href="/activity_area_football2026">足球VIP</a><a href="/sports/">體育</a></nav>`;
-const vip = `<nav><a href="/activity_area_football2026/schedule">賽程表</a><a href="/activity_area_football2026/vod/football2026">賽事影音</a></nav>`;
+const vip = `<nav><a href="/activity_area_football2026/schedule">賽程表</a><a href="/activity_area_football2026/vod/football2026">賽事影音</a>
+  <a href="/activity_area_football2026/battle_table/football2026">戰績表</a></nav>
+  <a href="javascript:void(0)"><div><span>03:20</span><span>英超 第18輪</span><div><div>北港<img src="/img/crest-n.png"></div><div>VS</div><div><img src="/img/crest-s.png">南城</div></div></div></a>`;
+const standings = `<div><div><div><img src="/img/crest-e.png"></div><div>東港</div><div>13</div><div>42</div></div>
+  <div><div><img data-src="/img/crest-w.png" src="data:image/gif;base64,R0lGOD"></div><div>西城</div><div>11</div><div>37</div></div></div>`;
 const V = (s, id, t) => `<a href="/activity_area_football2026/vod/football2026/${s}/${id}"><img alt="${t}"><p>${t}</p></a>`;
 const vodIndex = `<main>
   <section><div><h2>2025-26 英格蘭超級足球聯賽</h2><a href="/activity_area_football2026/vod/football2026/2243">更多</a></div>
@@ -64,7 +68,8 @@ const eplMore = `<main>${V(2243, 9003, '12/28 英超 北港 VS 南城 第18輪(�
 const search = `<main><a href="/sports/play/1/2243/9002"><p>12/28 英超 北港 VS 南城 第18輪</p></a><a href="/sports/play/1/2243/8990"><p>12/21 英超 北港 VS 東港 第17輪(數據視角)</p></a></main>`;
 const SITE = {
   '/': front, '/activity_area_football2026': vip, '/activity_area_football2026/vod/football2026': vodIndex,
-  '/activity_area_football2026/vod/football2026/2243': eplMore, '/channel/': channelPage, '/channel/play/101/1': channelPage
+  '/activity_area_football2026/vod/football2026/2243': eplMore,
+  '/activity_area_football2026/battle_table/football2026': standings, '/channel/': channelPage, '/channel/play/101/1': channelPage
 };
 
 function page(url, body, opts = {}) {
@@ -141,6 +146,19 @@ const chStore = JSON.stringify({ at: NOW, list: CH.map(([path, name]) => ({ path
     ok($(w, '#v').muted, 'ELTA\'s video kept silent behind the guide');
   }
 
+  // ---------- Team crests from ELTA's own schedule and standings pages ----------
+  {
+    const w = page('https://eltaott.tv/channel/', channelPage); await ready(w); await sleep(120);
+    const imgs = $$(w, '.etv-feature .etv-title img.etv-crest').map(i => i.getAttribute('src'));
+    ok(imgs.length === 2 && /crest-n\.png$/.test(imgs[0]) && /crest-s\.png$/.test(imgs[1]), 'featured match shows both crests from ELTA\'s schedule: ' + imgs.join(' '));
+    ok($$(w, '.etv-grow')[0].querySelectorAll('img.etv-crest').length === 2, 'guide row shows the crests too');
+    const map = JSON.parse(w.localStorage.getItem('etv.crestMap'));
+    ok(/crest-e\.png$/.test(map['東港']) && /crest-w\.png$/.test(map['西城']), 'standings crests read too, lazy pictures included');
+    ok(!$(w, '.etv-grow:nth-child(3) img.etv-crest'), 'a programme without known teams stays text only');
+    key(w, K.U); key(w, K.U); key(w, K.OK); await sleep(80);
+    ok($$(w, '.etv-rrow')[0].querySelectorAll('.etv-card img.etv-crest').length >= 4, 'replay cards show crests');
+  }
+
   // ---------- Guide read from another page when this one has none ----------
   {
     const w = page('https://eltaott.tv/channel/', '<p>no strip here</p>', { storage: { 'etv.channels': chStore } }); await ready(w); await sleep(60);
@@ -179,6 +197,17 @@ const chStore = JSON.stringify({ at: NOW, list: CH.map(([path, name]) => ({ path
     key(w, K.BACK); ok($(w, '.etv-guide'), 'Back from Replays returns to the guide');
   }
 
+  // ---------- Replays still move when ELTA's hidden search box holds focus ----------
+  {
+    const w = page('https://eltaott.tv/channel/#replays', '<header><input type="text" id="q"></header>' + channelPage); await ready(w);
+    w.document.getElementById('q').focus(); await sleep(80);
+    const start = txt($(w, '.etv-card.etv-focus'));
+    key(w, K.R); const moved = txt($(w, '.etv-card.etv-focus'));
+    key(w, K.D); const down = $$(w, '.etv-rrow')[1].querySelector('.etv-card.etv-focus');
+    ok(start && moved && start !== moved && down, 'Left/Right and Up/Down work even when ELTA\'s hidden field had focus');
+    ok(w.document.activeElement !== w.document.getElementById('q'), 'the hidden ELTA field is let go');
+  }
+
   // ---------- Replays when ELTA can't be read ----------
   {
     const w = page('https://eltaott.tv/channel/#replays', channelPage, { site: {} }); await ready(w); await sleep(60);
@@ -198,7 +227,7 @@ const chStore = JSON.stringify({ at: NOW, list: CH.map(([path, name]) => ({ path
     const site = { '/': '<header><a href="/member/login">登入</a></header>' };
     const w = page('https://eltaott.tv/channel/#replays', '<header><a href="/member/login">登入</a></header>' + channelPage, { site }); await ready(w); await sleep(80);
     ok(/請先登入/.test(txt($(w, '.etv-herotext'))) && /Sign in/.test(txt($(w, '.etv-herotext'))), 'signed out: Replays asks to sign in instead of "couldn\'t load"');
-    ok(/3\.0\.1 · vip/.test(txt($(w, '.etv-why'))), 'shows which step failed: ' + txt($(w, '.etv-why')));
+    ok(/3\.0\.3 · vip/.test(txt($(w, '.etv-why'))), 'shows which step failed: ' + txt($(w, '.etv-why')));
   }
 
   // ---------- Live player and the OK guide ----------
@@ -244,15 +273,26 @@ const chStore = JSON.stringify({ at: NOW, list: CH.map(([path, name]) => ({ path
     ok($(w, '.etv-list') && /CATCH-UP/.test(txt($(w, '.etv-list h2'))), 'arriving from Replays opens the catch-up list');
   }
 
-  // ---------- Replay player ----------
+  // ---------- Replay player: seek bar, minute jumps ----------
   {
     const w = page('https://eltaott.tv/sports/play/1/2243/9002', '<video id="v"></video>',
       { storage: { 'etv.vod': JSON.stringify({ title: '12/28 英超 北港 VS 南城 第18輪(原音)', url: '/sports/play/1/2243/9002' }), 'etv.channels': chStore } });
-    await ready(w); const v = $(w, '#v'); await sleep(600); v.dispatchEvent(new w.Event('playing'));
+    await ready(w); const v = $(w, '#v');
+    Object.defineProperty(v, 'duration', { value: 7200, configurable: true });
+    await sleep(600); v.dispatchEvent(new w.Event('playing'));
     ok(v.classList.contains('etv-full') && /北港 vs 南城/.test(txt($(w, '#etv-info'))) && /原音/.test(txt($(w, '#etv-info'))), 'replay plays full screen with its title and version');
-    v.currentTime = 100; key(w, K.L); ok(v.currentTime === 90, 'Left goes back 10 s');
-    key(w, K.R); ok(v.currentTime === 100, 'Right goes forward 10 s');
-    key(w, K.OK); ok(v._playing === false, 'OK pauses a replay');
+    v.currentTime = 1000;
+    key(w, K.L); ok($(w, '.etv-seek') && txt($(w, '.etv-seekt')) === '16:30' && v.currentTime === 1000, 'Left shows the seek bar with a preview 10 s back, video not moved yet');
+    await sleep(40); ok(v.currentTime === 990, 'the video jumps once you stop pressing');
+    for (let i = 0; i < 8; i++) key(w, K.R);
+    ok(txt($(w, '.etv-seekt')) === '20:30' && /1 分/.test(txt($(w, '.etv-seeklbl'))), 'pressing on moves further each time (10 s, 30 s, then 1 min): ' + txt($(w, '.etv-seekt')));
+    await sleep(40); ok(v.currentTime === 1230, 'then jumps there');
+    key(w, 54); key(w, 55); ok(/67:00/.test(txt($(w, '.etv-seeklbl'))), 'number keys 6 7 preview minute 67');
+    await sleep(40); ok(v.currentTime === 4020 && w.navs.length === 0, 'and jump to 67:00 instead of changing channel');
+    key(w, K.U); await sleep(40); ok(v.currentTime === 4320, 'Up jumps 5 minutes forward');
+    key(w, K.D); await sleep(40); ok(v.currentTime === 4020, 'Down jumps 5 minutes back');
+    key(w, K.OK); ok(v._playing === false && $(w, '.etv-seek'), 'OK pauses and shows where you are');
+    key(w, K.OK); ok(v._playing === true, 'OK again plays');
     key(w, K.BACK); ok(w.navs.pop() === '/channel/#replays', 'Back returns to Replays');
   }
 
@@ -315,6 +355,61 @@ const chStore = JSON.stringify({ at: NOW, list: CH.map(([path, name]) => ({ path
     key(w, K.DONE); ok(d.activeElement !== pw && $(w, '#etv-badge'), 'keyboard Done closes the keyboard and stays on ELTA\'s page');
     key(w, K.BACK); ok($(w, '#etv-badge') && !$(w, '#etv-app'), 'a Back right after typing stays on ELTA\'s page');
     await sleep(1600); key(w, K.BACK); ok($(w, '#etv-app'), 'a later Back returns to myELTA');
+  }
+
+  // ---------- Account tab (3.0.3) ----------
+  const inHead = '<header><a href="/">ELTA</a><a href="/member/info">會員中心</a><span class="member">me@example.com</span><a href="/member/logout">登出</a></header>';
+  const toAccountTab = w => { key(w, K.U); key(w, K.U); key(w, K.R); };
+  {
+    const w = page('https://eltaott.tv/channel/', inHead + channelPage, { storage: { 'etv.channels': chStore } }); await ready(w);
+    ok($$(w, '.etv-tab').map(txt).join(',') === '直播 LIVE,重播 Replays,帳號 Account', 'tabs: 直播 LIVE, 重播 Replays, 帳號 Account');
+    ok(!$(w, '.etv-signhint'), 'signed in: no "Not signed in" hint');
+    toAccountTab(w);
+    ok(/帳號 Account/.test(txt($(w, '.etv-tab.etv-focus'))), 'Up, Up, Right focuses the Account tab');
+    key(w, K.OK);
+    ok(w.navs.length === 0 && w.__eltaTv.state.mode === 'account', 'signed in: OK on Account opens it here, no sign-in page');
+    ok(/已登入/.test(txt($(w, '.etv-acct'))) && /Signed in/.test(txt($(w, '.etv-acct'))), 'Account says 已登入 Signed in');
+    ok(txt($(w, '.etv-acctname')) === 'me@example.com', 'Account shows which account: ' + txt($(w, '.etv-acctname')));
+    ok(!$(w, '#etv-app input'), 'no email / password fields when signed in');
+    ok(/回直播/.test(txt($(w, '#etv-app .etv-btn.etv-focus'))), 'focus on Back to LIVE');
+    key(w, K.D); ok(/重播/.test(txt($(w, '#etv-app .etv-btn.etv-focus'))), 'Down moves to Replays');
+    key(w, K.OK); ok(w.__eltaTv.state.mode === 'replays' && w.navs.length === 0, 'Replays button opens Replays');
+    key(w, K.BACK); toAccountTab(w); key(w, K.OK); key(w, K.BACK);
+    ok(w.__eltaTv.state.mode === 'home' && w.navs.length === 0, 'Back from Account returns to LIVE');
+  }
+  {
+    const w = page('https://eltaott.tv/member/login', inHead + '<div><input type="text" name="account"><input type="password" name="pwd"><button>登入</button></div>'); await ready(w);
+    ok(w.__eltaTv.state.mode === 'account' && !$(w, '#etv-app input') && /已登入/.test(txt($(w, '.etv-acct'))), 'already signed in on ELTA\'s sign-in page: shows the account, not the form');
+    key(w, K.BACK); ok(w.navs.pop() === '/channel/', 'Back goes to LIVE');
+  }
+  {
+    const site = Object.assign({}, SITE, { '/': '<header><a href="/member/logout">登出</a><span>您好，小林</span></header>' });
+    const w = page('https://eltaott.tv/channel/', channelPage, { site, storage: { 'etv.channels': chStore } }); await ready(w);
+    toAccountTab(w); key(w, K.OK);
+    ok(/檢查中|已登入/.test(txt($(w, '.etv-acct'))), 'not known yet: Account checks ELTA first');
+    await sleep(60);
+    ok(/已登入/.test(txt($(w, '.etv-acct'))) && txt($(w, '.etv-acctname')) === '小林' && w.navs.length === 0, 'then shows signed in, with the name from ELTA\'s greeting: ' + txt($(w, '.etv-acctname')));
+  }
+  {
+    const site = Object.assign({}, SITE, { '/': '<header><a href="/">ELTA</a><a href="/sports/">Highlights</a></header>' });
+    const w = page('https://eltaott.tv/channel/', channelPage, { site, storage: { 'etv.channels': chStore } }); await ready(w);
+    toAccountTab(w); key(w, K.OK); await sleep(60);
+    ok(/Couldn't tell/.test(txt($(w, '.etv-acct'))) && /登入/.test(txt($(w, '#etv-app .etv-btn.etv-focus'))), 'can\'t tell: says so and offers Sign in');
+    key(w, K.OK); ok(w.navs.pop() === '/member/login', 'Sign in there opens the sign-in form');
+  }
+  {
+    const outHead = '<header><a href="/member/login">登入</a></header>';
+    const w = page('https://eltaott.tv/channel/', outHead + channelPage, { storage: { 'etv.channels': chStore } }); await ready(w);
+    toAccountTab(w); key(w, K.OK); ok(w.navs.pop() === '/member/login', 'signed out: Account opens the sign-in form');
+    const v = page('https://eltaott.tv/member/login', outHead + '<div><input type="text" name="account" data-r="0,100,200,40"><input type="password" name="pwd" data-r="0,150,200,40"><button id="go" data-r="0,200,200,40">登入</button></div>');
+    await ready(v);
+    ok(v.__eltaTv.state.mode === 'signin' && $$(v, '#etv-app input').length === 2 && /未登入/.test(txt($(v, '.etv-acct'))), 'signed out: Account shows 未登入 and the email / password form');
+    ok(txt($(v, '.etv-tab.etv-cur')) === '帳號 Account', 'Account tab marked current on the form');
+    const d = v.document;
+    d.getElementById('go').addEventListener('click', () => { d.querySelector('header').innerHTML = '<span class="member">me@example.com</span><a href="/member/logout">登出</a>'; });
+    const ours = $$(v, '#etv-app input'); ours[0].value = 'me@example.com'; ours[1].value = 'test-only';
+    key(v, K.D); key(v, K.D); key(v, K.OK); await sleep(80);
+    ok(v.__eltaTv.state.mode === 'account' && txt($(v, '.etv-acctname')) === 'me@example.com', 'after signing in on the same page: switches to the signed-in Account');
   }
 
   console.log(failures ? failures + ' FAILED' : 'ALL PASSED');
