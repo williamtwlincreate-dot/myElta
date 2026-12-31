@@ -1,16 +1,21 @@
 /*
- * myELTA 3.0.3 (TizenBrew site module for Samsung Tizen TVs)
+ * myELTA 3.0.5 (TizenBrew site module for Samsung Tizen TVs)
  * Unofficial personal viewer. Not made by or affiliated with ELTA.
  *
  * Injected into https://eltaott.tv/ on every page load. It hides ELTA's own
  * website and draws its own TV screens on top:
  *   - Guide: tonight's featured match, then a timeline of channels (now / next).
- *   - Replays: full matches per league, highlights, 2-day catch-up and My team.
+ *   - Replays: full matches per league, highlights, 2-day catch-up and My team,
+ *     over the focused match's two crests, huge and faded (giant crests background).
  *     Sections are read from ELTA each time, so new leagues and cups show up.
  *   - Player: ELTA's video full screen with this module's own overlays.
- *   - Account: shows that you're signed in (and as whom, when ELTA's page says),
+ *   - Settings: your ELTA account (signed in or not, sign in / out) and the app language,
+ *     繁體中文 or English (match names stay as ELTA writes them). Red in the player: audio.
+ *   - Account (in Settings): shows that you're signed in (and as whom, when ELTA's page says),
  *     or the module's own sign-in form, which fills in ELTA's sign-in form.
- * Blue shows ELTA's real page for the rare fix only it can do (Back returns).
+ * Everything works with the slim SolarCell remote (arrows, OK, Back, play/pause, CH); the
+ * colour keys are optional shortcuts. ELTA's real page (for the rare fix only it can do)
+ * is in Settings, on the error screen and on the sign-in form; Blue also opens it.
  *
  * Written in ES5 so it runs on older Tizen web engines.
  */
@@ -18,7 +23,7 @@
   'use strict';
   if (window.__eltaTv) { return; }
   try { if (window.self !== window.top) { return; } } catch (e) { return; } // top page only
-  window.__eltaTv = { version: '3.0.3' };
+  window.__eltaTv = { version: '3.0.5' };
 
   var K = {
     LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
@@ -130,10 +135,18 @@
   function clock(t) { var d = new Date(t || now()); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
   function dateLine() {
     var d = new Date(now());
+    if (lang() === 'zh') {
+      return (d.getMonth() + 1) + '月' + d.getDate() + '日 週' + '日一二三四五六'.charAt(d.getDay());
+    }
     var wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
     var mo = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()];
     return wd + ' ' + d.getDate() + ' ' + mo;
   }
+
+  // App language, set in Settings and kept on the TV: 'zh' (繁體中文, the default) or 'en'.
+  // Only myELTA's own words change; match titles and team names stay as ELTA writes them.
+  function lang() { return store('lang') === 'en' ? 'en' : 'zh'; }
+  function T(zh, en) { return lang() === 'en' ? en : zh; }
 
   // "21:30" today, near now: a time more than 12 hours ahead is taken as yesterday's.
   function timeToday(hhmm) {
@@ -219,9 +232,19 @@
 
   function addStyles() {
     if (document.getElementById('etv-style')) { return; }
-    var FONT = 'https://cdn.jsdelivr.net/npm/@fontsource/barlow-condensed@5/files/barlow-condensed-latin-800-normal.woff2';
+    // Fonts (3.0.5, William's pick): Saira Condensed medium for Latin letters and numbers, Noto Sans TC
+    // regular and medium for Chinese. Nothing heavier than medium. The browser downloads only the
+    // pieces of Noto Sans TC that the screen uses (each piece covers a set of characters).
+    var FONTS = 'https://cdn.jsdelivr.net/npm/@fontsource/';
+    [FONTS + 'saira-condensed@6.0.1/500.css', FONTS + 'noto-sans-tc@6.0.1/400.css', FONTS + 'noto-sans-tc@6.0.1/500.css'].forEach(function (href) {
+      if (document.querySelector('link[href="' + href + '"]')) { return; }
+      var l = document.createElement('link');
+      l.rel = 'stylesheet';
+      l.href = href;
+      (document.head || document.documentElement).appendChild(l);
+    });
+    var FAMILY = '"Saira Condensed","Noto Sans TC","SamsungOne","Samsung One",sans-serif';
     var css = [
-      '@font-face{font-family:"EtvNum";font-weight:800;src:url(' + FONT + ') format("woff2");}',
       // Hide ELTA's page. Only our screens and the playing video are visible.
       'html.etv-on,html.etv-on body{background:#000 !important;overflow:hidden !important;}',
       'html.etv-on body *{visibility:hidden !important;}',
@@ -232,18 +255,19 @@
       'z-index:2147483640 !important;background:#000 !important;object-fit:contain !important;}',
 
       '#etv-app{position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:2147483645;overflow:hidden;',
-      'font-family:"Noto Sans TC","SamsungOne","Samsung One",sans-serif;color:#fff;}',
+      'font-family:' + FAMILY + ';font-weight:400;color:#fff;font-synthesis:none;}',
       '#etv-app *{box-sizing:border-box;}',
+      '#etv-app b,#etv-app strong,#etv-app h1,#etv-app h2,#etv-app h3,#etv-app th{font-weight:500;}',
       '#etv-app.etv-solid{background:#000;}',
       '#etv-app.etv-clear{background:transparent;pointer-events:none;}',
-      '.etv-n{font-family:"EtvNum","Roboto Condensed","Arial Narrow",sans-serif;font-weight:800;letter-spacing:0;}',
+      '.etv-n{font-family:' + FAMILY + ';font-weight:500;letter-spacing:0;}',
       '.etv-grey{color:#8a8a8a;}',
       '.etv-crest{display:inline-block;height:1.05em;width:auto;max-width:1.5em;vertical-align:-0.18em;margin:0 .3em;object-fit:contain;}',
 
       // Top bar
       '.etv-top{position:absolute;left:120px;right:120px;top:52px;height:70px;display:flex;align-items:center;z-index:5;}',
-      '.etv-brand{font-family:"EtvNum",sans-serif;font-size:40px;font-weight:800;letter-spacing:1px;margin-right:110px;}',
-      '.etv-brand b{color:' + VOLT + ';}',
+      '.etv-brand{font-family:' + FAMILY + ';font-size:40px;font-weight:500;letter-spacing:1px;margin-right:110px;}',
+      '.etv-brand{height:54px;line-height:0;} .etv-brand svg{height:54px;width:148px;display:block;}',
       '.etv-tab{font-size:28px;font-weight:500;color:#8a8a8a;margin-right:56px;padding:8px 0;border-bottom:5px solid transparent;}',
       '.etv-tab.etv-cur{color:#fff;font-weight:700;border-bottom-color:' + VOLT + ';}',
       '.etv-tab.etv-focus{color:#000;background:' + VOLT + ';border-radius:12px;padding:8px 18px;margin-left:-18px;margin-right:38px;border-bottom-color:transparent;}',
@@ -310,6 +334,13 @@
       'repeating-linear-gradient(100deg,#0c0f0d 0,#0c0f0d 60px,#111612 60px,#111612 120px);}',
       '.etv-hero:after{content:"";position:absolute;left:0;right:0;top:0;bottom:0;',
       'background:linear-gradient(90deg,#000 0%,rgba(0,0,0,.85) 35%,rgba(0,0,0,0) 70%),linear-gradient(180deg,rgba(0,0,0,0) 40%,#000 100%);}',
+      '.etv-hero{opacity:.45;}',
+      // Giant crests behind the Replays rows (images ELTA's own pages show)
+      '.etv-crestbg{position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;z-index:1;pointer-events:none;',
+      'background:radial-gradient(ellipse 40% 35% at 50% 40%,rgba(198,255,0,.07),rgba(0,0,0,0) 100%);}',
+      '.etv-bigcrest{position:absolute;top:150px;width:900px;height:900px;object-fit:contain;opacity:.2;filter:blur(3px);}',
+      '.etv-bigl{left:-260px;}',
+      '.etv-bigr{right:-260px;}',
       '.etv-herotext{position:absolute;left:120px;top:190px;right:120px;z-index:2;}',
       '.etv-herotext .etv-title{font-size:90px;font-weight:900;line-height:1.15;margin:14px 0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:1300px;}',
       '.etv-herotext .etv-meta{font-size:30px;color:#bebebe;}',
@@ -334,6 +365,21 @@
       '.etv-card .etv-top1{position:absolute;left:24px;top:14px;font-size:56px;line-height:60px;z-index:1;}',
       '.etv-card .etv-badge2{position:absolute;right:24px;top:24px;font-size:20px;font-weight:700;letter-spacing:1.5px;color:' + VOLT + ';z-index:1;}',
       '.etv-card .etv-big{position:absolute;left:24px;right:24px;bottom:50px;font-size:30px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:1;}',
+      // Match cards: home team over away team, each line starting with its crest
+      '.etv-card .etv-big.etv-two{bottom:48px;white-space:normal;overflow:visible;font-size:28px;}',
+      '.etv-team{display:flex;align-items:center;height:36px;}',
+      '.etv-team .etv-crest{width:30px;height:30px;max-width:none;margin:0 12px 0 0;vertical-align:middle;flex:none;}',
+      '.etv-team .etv-nocrest{display:inline-block;width:30px;height:30px;margin-right:12px;flex:none;}',
+      '.etv-team .etv-tname{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      // Long team names in the big titles: home over away, each line starting with its crest
+      '.etv-title.etv-two .etv-team,.etv-two > .etv-title .etv-team{height:1.15em;}',
+      '.etv-title .etv-team .etv-crest{width:1em;height:1em;margin:0 .3em 0 0;}',
+      '.etv-title .etv-team .etv-nocrest{width:1em;height:1em;margin-right:.3em;}',
+      '.etv-herotext .etv-title.etv-two{font-size:60px;line-height:1.15;white-space:normal;}',
+      '.etv-feature.etv-two .etv-title{top:76px;font-size:54px;line-height:1.15;white-space:normal;}',
+      '.etv-feature.etv-two .etv-meta{top:214px;}',
+      '.etv-feature.etv-two .etv-prog{top:258px;}',
+      '.etv-feature.etv-two .etv-livel{top:246px;}',
       '.etv-card .etv-sub{position:absolute;left:24px;right:24px;bottom:16px;font-size:22px;color:#bebebe;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:1;}',
       '.etv-card.etv-plain{background:#141414;border:1.5px solid #343434;}',
       '.etv-card.etv-plain:after{display:none;}',
@@ -367,6 +413,15 @@
       '.etv-list .etv-item i{position:absolute;left:40px;top:10px;font-style:normal;font-size:40px;color:#8a8a8a;}',
       '.etv-list .etv-item.etv-focus{background:' + VOLT + ';color:#000;}',
       '.etv-list .etv-item.etv-focus i{color:#000;}',
+      '.etv-settings h2{font-size:24px;letter-spacing:3px;color:' + VOLT + ';margin:34px 0 12px;font-weight:500;}',
+      '.etv-langs{display:flex;}',
+      '.etv-langs .etv-btn{flex:1;}',
+      '.etv-langs .etv-btn + .etv-btn{margin-left:18px;}',
+      '.etv-langs .etv-btn.etv-ghost{height:84px;border:2px solid #343434;font-size:30px;color:#e6e6e6;}',
+      '.etv-settings p.etv-note{font-size:22px;color:#8a8a8a;margin-top:14px;}',
+      '.etv-sound .etv-item small{display:block;font-size:20px;color:#8a8a8a;margin-top:2px;}',
+      '.etv-sound .etv-item.etv-focus small{color:#2e3a00;}',
+      '.etv-sound .etv-item.etv-on:not(.etv-focus) i{color:' + VOLT + ';}',
       '.etv-list .etv-empty{font-size:26px;color:#8a8a8a;margin:20px 40px;white-space:normal;}',
       // Seek bar in replays (along the bottom, like a streaming app)
       '.etv-seek{position:absolute;left:0;right:0;bottom:0;padding:120px 90px 44px;',
@@ -382,7 +437,12 @@
       'box-shadow:0 0 24px rgba(198,255,0,.7);}',
       '.etv-seekt{position:absolute;bottom:42px;left:50%;transform:translateX(-50%);font-size:44px;color:#fff;white-space:nowrap;}',
       '.etv-seekd{font-size:32px;color:#bebebe;margin-left:34px;}',
-      '.etv-seekhint{font-size:22px;color:#8a8a8a;margin-top:26px;}',
+      '.etv-seekhint{font-size:22px;color:#8a8a8a;}',
+      '.etv-seekfoot{display:flex;align-items:center;justify-content:space-between;margin-top:22px;}',
+      '.etv-sbtn{display:inline-block;font-size:26px;font-weight:500;height:52px;line-height:52px;padding:0 28px;border-radius:26px;background:rgba(255,255,255,.14);color:#fff;margin-left:14px;}',
+      '.etv-sbtn.etv-dis{color:#6a6a6a;background:rgba(255,255,255,.06);}',
+      '.etv-sbtn.etv-focus{background:' + VOLT + ';color:#000;box-shadow:0 0 30px rgba(198,255,0,.35);}',
+      '.etv-dock .etv-dockbtns{margin-right:40px;}',
       '.etv-digits{position:absolute;top:50px;right:80px;font-size:96px;color:#000;background:' + VOLT + ';padding:0 30px;border-radius:16px;}',
 
       // Forms (sign in, team)
@@ -417,7 +477,10 @@
       '.etv-pagefocus{outline:5px solid ' + VOLT + ' !important;outline-offset:3px !important;}',
       '#etv-badge{position:fixed;right:30px;top:30px;z-index:2147483647;background:' + VOLT + ';color:#000;',
       'font:700 24px sans-serif;padding:8px 18px;border-radius:10px;}'
-    ].join('');
+    ].join('')
+      // No bold anywhere in the app: every heavier weight becomes medium.
+      .replace(/font-weight:(600|700|800|900)/g, 'font-weight:500')
+      .replace(/font:(600|700|800|900) (\d+px(?:\/[\d.]+)?) sans-serif/g, 'font:500 $2 ' + FAMILY);
     var s = document.createElement('style');
     s.id = 'etv-style';
     s.appendChild(document.createTextNode(css));
@@ -897,6 +960,41 @@
     return img;
   }
 
+  // Two lines for a card: "[crest] home" over "[crest] away", so long names never push a crest
+  // out of the card. Plain text when not a match.
+  // Big match titles: one line when both names fit, else home over away (crest first), like the cards.
+  // Width is guessed from the names (CJK = 1em, Latin = ~0.55em, crests and "vs" = 5.5em),
+  // then checked against the real layout where the TV has one.
+  function nameEm(s) {
+    var w = 0;
+    for (var i = 0; i < s.length; i++) { w += s.charCodeAt(i) >= 0x2E80 ? 1 : 0.55; }
+    return w;
+  }
+  function fitTitle(holder, p, maxEm, twoOn) {
+    var two = !!p.home && nameEm(p.home) + nameEm(p.away) + 5.5 > maxEm;
+    holder.appendChild(two ? teamsNode(p) : matchNode(p));
+    if (two) { (twoOn || holder).className += ' etv-two'; }
+    return function check() {
+      if (two || !p.home || !holder.clientWidth || holder.scrollWidth <= holder.clientWidth + 2) { return; }
+      holder.innerHTML = '';
+      holder.appendChild(teamsNode(p));
+      (twoOn || holder).className += ' etv-two';
+      two = true;
+    };
+  }
+
+  function teamsNode(p) {
+    if (!p.home) { var t = el('span'); t.textContent = p.title; return t; }
+    var box = el('div', 'etv-teams');
+    [p.home, p.away].forEach(function (name) {
+      var row = el('div', 'etv-team');
+      row.appendChild(crest(name) || el('span', 'etv-nocrest'));
+      row.appendChild(el('span', 'etv-tname', name));
+      box.appendChild(row);
+    });
+    return box;
+  }
+
   // "[crest] 曼聯 vs 桑德蘭 [crest]" as page elements; plain text when not a match.
   function matchNode(p) {
     var span = el('span');
@@ -923,20 +1021,22 @@
     return app;
   }
 
-  var TABS = [['直播 LIVE', 'home'], ['重播 Replays', 'replays'], ['帳號 Account', 'account']];
+  var TABS = [[['直播', 'LIVE'], 'home'], [['重播', 'Replays'], 'replays'], [['設定', 'Settings'], 'account']];
+
+  // Header logo: same drawing as the app icon (my + goal with ELTA), as outlines so no font is needed.
+  var BRAND_SVG = '<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="myELTA" viewBox="0.0 -40.5 1526.1 557.1"><title>myELTA</title><path fill="#fff" d="M158.9 362.0Q158.9 341.7 157.9 333.9Q157.0 326.0 154.2 323.9Q151.5 321.8 144.1 321.8Q136.4 321.8 133.2 325.0Q130.0 328.3 129.2 336.8Q128.4 345.3 128.4 366.8V450.6H87.0V362.0Q87.0 341.7 86.0 333.9Q85.1 326.0 82.3 323.9Q79.6 321.8 71.9 321.8Q64.2 321.8 61.2 325.0Q58.1 328.3 57.1 337.1Q56.2 345.9 56.2 366.8V450.6H14.8V286.9H53.9L55.2 306.4H57.5Q62.3 294.6 70.9 289.4Q79.6 284.3 93.1 284.3Q107.5 284.3 115.2 289.6Q122.9 294.9 125.8 306.4H128.4Q132.9 294.6 141.9 289.4Q150.9 284.3 164.4 284.3Q179.1 284.3 186.8 290.2Q194.5 296.2 197.4 308.2Q200.3 320.2 200.3 341.1V450.6H158.9Z M237.9 512.5V480.4Q249.7 480.7 273.5 480.7Q288.3 480.7 294.2 478.3Q300.1 475.9 301.6 468.7Q303.0 461.5 303.0 442.9V429.1H300.8Q293.1 450.2 265.8 450.2Q249.7 450.2 241.9 443.7Q234.0 437.1 231.4 424.1Q228.9 411.1 228.9 387.0V286.9H270.3V372.9Q270.3 393.4 271.2 401.1Q272.2 408.8 275.3 410.9Q278.3 413.0 286.3 413.0Q294.7 413.0 297.9 409.8Q301.1 406.6 302.1 398.1Q303.0 389.6 303.0 368.1V286.9H344.4V431.3Q344.4 464.4 340.9 481.2Q337.4 498.1 324.4 506.9Q311.4 515.7 283.1 515.7Q271.6 515.7 258.7 514.8Q245.9 513.8 237.9 512.5Z"/><path fill="#C6FF00" d="M421.1 -40.5H1526.1V40.5H421.1ZM421.1 40.5H502.1V512.0H421.1ZM1445.1 40.5H1526.1V512.0H1445.1Z"/><path fill="#C6FF00" d="M695.5 235.7Q712.9 235.7 730.5 235.9Q748.2 236.0 765.3 236.7Q782.3 237.3 797.2 238.8L795.0 273.2H712.9Q705.1 273.2 701.2 277.3Q697.4 281.3 697.4 289.1V398.2Q697.4 405.9 701.2 410.0Q705.1 414.0 712.9 414.0H795.0L797.2 448.4Q782.3 449.6 765.3 450.4Q748.2 451.2 730.5 451.3Q712.9 451.5 695.5 451.5Q675.1 451.5 662.5 439.6Q649.9 427.6 649.9 408.4V278.8Q649.9 259.3 662.5 247.5Q675.1 235.7 695.5 235.7ZM655.5 322.5H783.6V356.0H655.5Z M877.5 236.7V396.6Q877.5 404.4 881.8 408.4Q886.2 412.4 894.2 412.4H968.9L971.1 448.1Q949.1 450.6 925.1 451.0Q901.0 451.5 877.2 451.5Q853.9 451.5 842.0 438.9Q830.1 426.4 830.1 406.9V236.7Z M1092.3 236.7V450.6H1044.9V236.7ZM1156.8 236.7V273.9H980.7V236.7Z M1285.8 236.7Q1291.6 236.7 1296.1 240.1Q1300.6 243.5 1302.2 249.1L1364.2 450.6H1315.8L1272.1 293.4Q1270.9 288.1 1269.6 282.7Q1268.4 277.3 1267.5 272.3H1259.1Q1258.2 277.3 1257.1 282.7Q1256.0 288.1 1254.4 293.4L1210.7 450.6H1162.1L1224.4 249.1Q1225.9 243.5 1230.4 240.1Q1234.9 236.7 1240.8 236.7ZM1318.6 358.5V394.1H1207.6V358.5Z"/></svg>';
 
   function topBar(app, current, focusTab) {
     var bar = el('div', 'etv-top');
     var brand = el('div', 'etv-brand');
-    brand.appendChild(document.createTextNode('my'));
-    brand.appendChild(el('b', '', 'ELTA'));
+    brand.innerHTML = BRAND_SVG;
     bar.appendChild(brand);
     for (var i = 0; i < TABS.length; i++) {
-      var t = el('div', 'etv-tab' + (TABS[i][1] === current ? ' etv-cur' : '') + (focusTab === i ? ' etv-focus' : ''), TABS[i][0]);
+      var t = el('div', 'etv-tab' + (TABS[i][1] === current ? ' etv-cur' : '') + (focusTab === i ? ' etv-focus' : ''), T(TABS[i][0][0], TABS[i][0][1]));
       t.setAttribute('data-tab', TABS[i][1]);
       bar.appendChild(t);
     }
-    if (state.signedIn === false) { bar.appendChild(el('div', 'etv-signhint', '未登入 Not signed in')); }
+    if (state.signedIn === false) { bar.appendChild(el('div', 'etv-signhint', T('未登入', 'Not signed in'))); }
     bar.appendChild(el('div', 'etv-date', dateLine()));
     var c = el('div', 'etv-clock etv-n', clock());
     c.id = 'etv-clock';
@@ -955,7 +1055,7 @@
     app.appendChild(f);
   }
 
-  function liveMark(text) { return el('span', 'etv-live', text || 'LIVE'); }
+  function liveMark(text) { return el('span', 'etv-live', text || T('直播', 'LIVE')); }
 
   /* ---------- guide (timeline) ---------- */
 
@@ -1016,11 +1116,11 @@
         var nbT = el('b');
         nbT.appendChild(matchNode(pm.home ? pm : { title: n.title }));
         nb.appendChild(nbT);
-        nb.appendChild(el('small', '', (pm.league ? pm.league + ' · ' : '') + (n.start ? clock(n.start) + (n.end ? '–' + clock(n.end) : '') : '現正播映')));
+        nb.appendChild(el('small', '', (pm.league ? pm.league + ' · ' : '') + (n.start ? clock(n.start) + (n.end ? '–' + clock(n.end) : '') : T('現正播映', 'On now'))));
         nb.appendChild(liveMark());
       } else {
         nb.appendChild(el('b', '', row.ch.name));
-        nb.appendChild(el('small', '', '節目資訊讀取中 Loading what\'s on'));
+        nb.appendChild(el('small', '', T('節目資訊讀取中', 'Loading what\'s on')));
       }
       lane.appendChild(nb);
       if (nEnd < w1) {
@@ -1042,16 +1142,16 @@
     var box = el('div', 'etv-feature' + (focus ? ' etv-focus' : ''));
     box.appendChild(el('div', 'etv-kick-sep'));
     if (!f) {
-      box.appendChild(el('div', 'etv-label', 'TONIGHT'));
-      box.appendChild(el('div', 'etv-title', '節目資訊讀取中'));
-      box.appendChild(el('div', 'etv-meta', 'Loading what\'s on'));
+      box.appendChild(el('div', 'etv-label', T('今晚', 'TONIGHT')));
+      box.appendChild(el('div', 'etv-title', T('節目資訊讀取中', 'Loading what\'s on')));
+      box.appendChild(el('div', 'etv-meta', T('請稍候', 'One moment')));
       app.appendChild(box);
       return;
     }
     var p = parseMatch(f.prog.title);
-    box.appendChild(el('div', 'etv-label', f.live ? 'ON NOW' : 'TONIGHT\'S BIG MATCH'));
+    box.appendChild(el('div', 'etv-label', f.live ? T('現正直播', 'ON NOW') : T('今晚焦點', 'TONIGHT\'S BIG MATCH')));
     var ft = el('div', 'etv-title');
-    ft.appendChild(matchNode(p.home ? p : { title: f.prog.title }));
+    var ftFit = fitTitle(ft, p.home ? p : { title: f.prog.title }, 12, box);
     box.appendChild(ft);
     box.appendChild(el('div', 'etv-meta', [p.league, p.round, f.row.ch.name].filter(function (x) { return x; }).join('  ·  ')));
     if (f.live && f.prog.start && f.prog.end) {
@@ -1061,14 +1161,15 @@
       bar.appendChild(fill);
       box.appendChild(bar);
       var left = Math.max(0, Math.round((f.prog.end - now()) / 60000));
-      var lv = liveMark('LIVE  ·  ' + left + ' MIN LEFT');
+      var lv = liveMark(T('直播  ·  還有 ' + left + ' 分鐘', 'LIVE  ·  ' + left + ' MIN LEFT'));
       lv.className += ' etv-livel';
       box.appendChild(lv);
     }
-    box.appendChild(el('div', 'etv-kicklbl', f.live ? 'STARTED' : 'KICK-OFF'));
-    box.appendChild(el('div', 'etv-chl', 'CH ' + pad(f.row.ch.num)));
+    box.appendChild(el('div', 'etv-kicklbl', f.live ? T('已開始', 'STARTED') : T('開賽', 'KICK-OFF')));
+    box.appendChild(el('div', 'etv-chl', T('頻道 ', 'CH ') + pad(f.row.ch.num)));
     box.appendChild(el('div', 'etv-kick etv-n', f.prog.start ? clock(f.prog.start) : '--:--'));
     app.appendChild(box);
+    ftFit();
   }
 
   function homeRows() { return guideRows(state.guide || {}); }
@@ -1088,7 +1189,7 @@
     topBar(app, 'home', g.zone === 'tabs' ? g.tab : -1);
     drawFeature(app, f, g.zone === 'feature');
     drawGuide(app, rows, { first: g.top, count: GUIDE_ROWS, focusRow: g.zone === 'grid' ? g.row : -1, focusCol: g.col });
-    footer(app, [['OK', '播放 Watch'], ['◀ ▶', '現在 / 下一個 Now / next'], ['▲ ▼', '頻道 Channel'], ['▲ 到頂', '重播 Replays']]);
+    footer(app, [['OK', T('播放', 'Watch')], ['◀ ▶', T('現在 / 下一個', 'Now / next')], ['▲ ▼', T('頻道', 'Channel')], [T('▲ 到頂', '▲ to top'), T('重播', 'Replays')]]);
     state.homeFeatured = f;
     state.homeRows = rows;
   }
@@ -1114,7 +1215,7 @@
       else if (code === K.ENTER) {
         var f = state.homeFeatured;
         if (f && f.live) { playChannel(f.row.ch); return; }
-        if (f) { toast(clock(f.prog.start) + ' 開始  Starts at ' + clock(f.prog.start) + ' on ' + f.row.ch.name, 3500); }
+        if (f) { toast(T(clock(f.prog.start) + ' 開始  ·  ' + f.row.ch.name, 'Starts at ' + clock(f.prog.start) + ' on ' + f.row.ch.name), 3500); }
         return;
       }
       showHome(true);
@@ -1201,6 +1302,7 @@
     if (badge) { c.appendChild(el('div', 'etv-badge2', badge)); }
     var bg = el('div', 'etv-big');
     if (typeof big === 'string') { bg.textContent = big; } else { bg.appendChild(big); }
+    if (big && big.className === 'etv-teams') { bg.className += ' etv-two'; }
     c.appendChild(bg);
     if (sub) { c.appendChild(el('div', 'etv-sub', sub)); }
     return c;
@@ -1213,6 +1315,33 @@
     return t;
   }
 
+  // The match the background shows: the focused highlight or My team match, else the hero.
+  function bgMatch() {
+    var r = state.r;
+    if (r.zone === 'rows' && r.row === R_HL) {
+      var hx = highlightVideos()[r.cols[R_HL] || 0];
+      if (hx) { var hp = parseMatch(hx.v.title); if (hp.home) { return hp; } }
+    }
+    if (r.zone === 'rows' && r.row === R_TEAM) {
+      var tg = rowItems(R_TEAM)[r.cols[R_TEAM] || 0];
+      if (tg && tg.p && tg.p.home) { return tg.p; }
+    }
+    var h = heroMatch();
+    return h && h.p.home ? h.p : null;
+  }
+
+  // Giant crests: the two teams' crests, huge and faded at each side, with a soft volt glow.
+  function crestBackdrop(app) {
+    var bg = el('div', 'etv-crestbg');
+    var m = bgMatch();
+    if (m) {
+      var a = crest(m.home), b = crest(m.away);
+      if (a) { a.className = 'etv-bigcrest etv-bigl'; bg.appendChild(a); }
+      if (b) { b.className = 'etv-bigcrest etv-bigr'; bg.appendChild(b); }
+    }
+    app.appendChild(bg);
+  }
+
   function showReplays(keepFocus) {
     state.mode = 'replays';
     stopPlayback();
@@ -1220,6 +1349,7 @@
     if (!keepFocus) { r.row = R_FULL; r.cols = {}; r.zone = 'rows'; r.tab = 1; }
     var app = makeApp('solid');
     app.appendChild(el('div', 'etv-hero'));
+    crestBackdrop(app);
     topBar(app, 'replays', r.zone === 'tabs' ? r.tab : -1);
     var focusRow = r.zone === 'rows' ? r.row : -1;
     var col = function (row) { return r.cols[row] || 0; };
@@ -1231,36 +1361,36 @@
     if (hero) {
       var p = hero.p;
       var lg = leagues()[r.league];
-      ht.appendChild(el('div', 'etv-label', ['FULL MATCH', lg ? lg.short : p.league, p.round].filter(function (x) { return x; }).join('  ·  ')));
+      ht.appendChild(el('div', 'etv-label', [T('全場', 'FULL MATCH'), lg ? lg.short : p.league, p.round].filter(function (x) { return x; }).join('  ·  ')));
       var htT = el('div', 'etv-title');
-      htT.appendChild(matchNode(p));
+      var htFit = fitTitle(htT, p, 14);
       ht.appendChild(htT);
-      ht.appendChild(el('div', 'etv-meta', [p.date, hero.versions.length + (hero.versions.length > 1 ? ' versions' : ' version')].filter(function (x) { return x; }).join('  ·  ')));
+      ht.appendChild(el('div', 'etv-meta', [p.date, verCount(hero.versions.length)].filter(function (x) { return x; }).join('  ·  ')));
       var chips = el('div', 'etv-chips');
       hero.versions.forEach(function (v) { chips.appendChild(el('span', 'etv-chip', v.label)); });
       ht.appendChild(chips);
       var btns = el('div', 'etv-btns');
-      btns.appendChild(el('span', 'etv-btn2 etv-primary' + (focusRow === R_HERO && col(R_HERO) === 0 ? ' etv-focus' : ''), '▶  播放 Play'));
+      btns.appendChild(el('span', 'etv-btn2 etv-primary' + (focusRow === R_HERO && col(R_HERO) === 0 ? ' etv-focus' : ''), '▶  ' + T('播放', 'Play')));
       if (hero.versions.length > 1) {
-        btns.appendChild(el('span', 'etv-btn2' + (focusRow === R_HERO && col(R_HERO) === 1 ? ' etv-focus' : ''), '版本 Versions'));
+        btns.appendChild(el('span', 'etv-btn2' + (focusRow === R_HERO && col(R_HERO) === 1 ? ' etv-focus' : ''), T('版本', 'Versions')));
       }
       ht.appendChild(btns);
     } else {
-      ht.appendChild(el('div', 'etv-label', 'REPLAYS'));
+      ht.appendChild(el('div', 'etv-label', T('重播', 'REPLAYS')));
       if (!d.failed) {
-        ht.appendChild(el('div', 'etv-title', '讀取重播清單…'));
-        ht.appendChild(el('div', 'etv-meta', 'Loading ELTA\'s replay lists'));
+        ht.appendChild(el('div', 'etv-title', T('讀取重播清單…', 'Loading replays…')));
+        ht.appendChild(el('div', 'etv-meta', T('正在讀取 ELTA 的重播清單', 'Loading ELTA\'s replay lists')));
       } else if (state.signedIn === false) {
-        ht.appendChild(el('div', 'etv-title', '請先登入'));
-        ht.appendChild(el('div', 'etv-meta', '你還沒登入 ELTA。按 ▲ 到「帳號 Account」，登入後回來按 OK。'));
-        ht.appendChild(el('div', 'etv-meta', 'You\'re not signed in. Go up to Account, Sign in, then come back and press OK.'));
+        ht.appendChild(el('div', 'etv-title', T('請先登入', 'Please sign in')));
+        ht.appendChild(el('div', 'etv-meta', T('你還沒登入 ELTA。按 ▲ 到「設定」登入，再回來按 OK。', 'You\'re not signed in. Go up to Settings, Sign in, then come back and press OK.')));
       } else {
-        ht.appendChild(el('div', 'etv-title', '重播清單讀不到'));
-        ht.appendChild(el('div', 'etv-meta', 'Couldn\'t load ELTA\'s replay lists. Press OK to try again.'));
+        ht.appendChild(el('div', 'etv-title', T('重播清單讀不到', 'Couldn\'t load replays')));
+        ht.appendChild(el('div', 'etv-meta', T('讀不到 ELTA 的重播清單，按 OK 再試一次。', 'Couldn\'t load ELTA\'s replay lists. Press OK to try again.')));
       }
       if (d.failed) { ht.appendChild(el('div', 'etv-why', 'myELTA ' + window.__eltaTv.version + ' · ' + (d.why || '?'))); }
     }
     app.appendChild(ht);
+    if (hero) { htFit(); }
 
     var stack = el('div', 'etv-stack');
     var lift = r.zone === 'rows' && r.row > R_FULL ? (r.row - R_FULL) * 330 : 0;
@@ -1268,7 +1398,7 @@
 
     // Full matches: league tabs + cards
     var full = el('div', 'etv-rrow');
-    var head = el('div', 'etv-rhead', '全場重播 Full matches');
+    var head = el('div', 'etv-rhead', T('全場重播', 'Full matches'));
     leagues().forEach(function (s, i) {
       head.appendChild(el('span', 'etv-lg' + (i === r.league ? ' etv-cur' : '') + (focusRow === R_LEAGUES && col(R_LEAGUES) === i ? ' etv-focus' : ''), s.short));
     });
@@ -1278,18 +1408,18 @@
       var t1 = trackOf(R_FULL, col(R_FULL));
       groups.forEach(function (gm, i) {
         var pp = gm.p;
-        t1.appendChild(card('', pp.date, matchNode(pp), [pp.league, pp.round, gm.versions.length > 1 ? gm.versions.length + ' versions' : gm.versions[0].label]
+        t1.appendChild(card('', pp.date, teamsNode(pp), [pp.league, pp.round, gm.versions.length > 1 ? verCount(gm.versions.length) : gm.versions[0].label]
           .filter(function (x) { return x; }).join(' · '), '', focusRow === R_FULL && col(R_FULL) === i));
       });
       full.appendChild(t1);
     } else {
-      full.appendChild(el('div', 'etv-msgrow', !d.failed ? '讀取中 Loading…' : (state.signedIn === false ? '請先登入 Sign in first' : '讀不到 Couldn\'t load')));
+      full.appendChild(el('div', 'etv-msgrow', !d.failed ? T('讀取中…', 'Loading…') : (state.signedIn === false ? T('請先登入', 'Sign in first') : T('讀不到', 'Couldn\'t load'))));
     }
     stack.appendChild(full);
 
     // Highlights (and shows)
     var hl = el('div', 'etv-rrow');
-    hl.appendChild(el('div', 'etv-rhead', '精華 Highlights'));
+    hl.appendChild(el('div', 'etv-rhead', T('精華', 'Highlights')));
     var hv = highlightVideos();
     var t2 = trackOf(R_HL, col(R_HL));
     hv.forEach(function (x, i) {
@@ -1297,17 +1427,17 @@
       var top = /第(\d+)輪/.exec(x.v.title);
       t2.appendChild(card('', top ? 'R' + top[1] : (pm.date || ''), trim(x.v.title.replace(/^\d{1,2}\/\d{1,2}\s*/, '')), x.sec.short, '', focusRow === R_HL && col(R_HL) === i));
     });
-    hl.appendChild(hv.length ? t2 : el('div', 'etv-msgrow', d.sections ? '沒有精華 No highlights listed' : (d.failed ? '—' : '讀取中 Loading…')));
+    hl.appendChild(hv.length ? t2 : el('div', 'etv-msgrow', d.sections ? T('沒有精華', 'No highlights listed') : (d.failed ? '—' : T('讀取中…', 'Loading…'))));
     stack.appendChild(hl);
 
     // Catch-up on the sports channels
     var cu = el('div', 'etv-rrow');
-    var ch = el('div', 'etv-rhead', '回看 Catch-up');
-    ch.appendChild(el('span', 'etv-hint', '最近兩天 · Last 2 days on the sports channels'));
+    var ch = el('div', 'etv-rhead', T('回看', 'Catch-up'));
+    ch.appendChild(el('span', 'etv-hint', T('體育台最近兩天', 'Last 2 days on the sports channels')));
     cu.appendChild(ch);
     var t3 = trackOf(R_CATCH, col(R_CATCH));
     catchupChannels().forEach(function (c, i) {
-      t3.appendChild(card('etv-plain', pad(c.num), c.name, '選節目回看 Pick a programme', '', focusRow === R_CATCH && col(R_CATCH) === i));
+      t3.appendChild(card('etv-plain', pad(c.num), c.name, T('選節目回看', 'Pick a programme'), '', focusRow === R_CATCH && col(R_CATCH) === i));
     });
     cu.appendChild(t3);
     stack.appendChild(cu);
@@ -1315,20 +1445,20 @@
     // My team
     var team = store('team');
     var mt = el('div', 'etv-rrow');
-    var mh = el('div', 'etv-rhead', '我的球隊 My team');
+    var mh = el('div', 'etv-rhead', T('我的球隊', 'My team'));
     if (team) { mh.appendChild(el('span', 'etv-hint', team)); }
     mt.appendChild(mh);
     var t4 = trackOf(R_TEAM, col(R_TEAM));
-    t4.appendChild(card('etv-plain', '★', team || '設定球隊', team ? '換球隊 Change team' : 'Set my team', '', focusRow === R_TEAM && col(R_TEAM) === 0));
+    t4.appendChild(card('etv-plain', '★', team || T('設定球隊', 'Set my team'), team ? T('換球隊', 'Change team') : T('按 OK 輸入隊名', 'Press OK to type it'), '', focusRow === R_TEAM && col(R_TEAM) === 0));
     (d.team ? groupMatches(d.team) : []).forEach(function (gm, i) {
       var pp = gm.p;
-      t4.appendChild(card('', pp.date, matchNode(pp), [pp.league, pp.round].filter(function (x) { return x; }).join(' · '), '', focusRow === R_TEAM && col(R_TEAM) === i + 1));
+      t4.appendChild(card('', pp.date, teamsNode(pp), [pp.league, pp.round].filter(function (x) { return x; }).join(' · '), '', focusRow === R_TEAM && col(R_TEAM) === i + 1));
     });
     mt.appendChild(t4);
     stack.appendChild(mt);
     app.appendChild(stack);
 
-    footer(app, [['OK', '播放 Play'], ['◀ ▶', '瀏覽 Browse'], ['▲ ▼', '分類 Rows'], ['Back', '直播 LIVE']]);
+    footer(app, [['OK', T('播放', 'Play')], ['◀ ▶', T('瀏覽', 'Browse')], ['▲ ▼', T('分類', 'Rows')], ['Back', T('直播', 'LIVE')]]);
     if (state.panel && state.panel.kind === 'versions') { drawVersions(); }
     if (!keepFocus) { loadAllReplays(); }
   }
@@ -1355,8 +1485,10 @@
     loadSection(lg, function (vids) { d.full[lg.series] = groupMatches(vids); repaintReplays(); });
   }
 
-  function playVideo(v) {
-    store('vod', { title: v.title, url: v.url });
+  function verCount(n) { return T(n + ' 個版本', n + (n > 1 ? ' versions' : ' version')); }
+
+  function playVideo(v, match) {
+    store('vod', { title: v.title, url: v.url, versions: match ? match.versions : null });
     go(v.url);
   }
 
@@ -1365,7 +1497,7 @@
     var old = state.app.querySelector('.etv-list');
     if (old) { old.parentNode.removeChild(old); }
     var box = el('div', 'etv-list');
-    var h = el('h2', '', 'VERSIONS');
+    var h = el('h2', '', T('版本', 'VERSIONS'));
     h.appendChild(el('small', '', matchLine(p.match.p)));
     box.appendChild(h);
     p.match.versions.forEach(function (v, i) {
@@ -1385,7 +1517,7 @@
     var p = state.panel, n = p.match.versions.length;
     if (code === K.UP) { p.index = (p.index - 1 + n) % n; drawVersions(); }
     else if (code === K.DOWN) { p.index = (p.index + 1) % n; drawVersions(); }
-    else if (code === K.ENTER) { var v = p.match.versions[p.index]; state.panel = null; playVideo(v); }
+    else if (code === K.ENTER) { var v = p.match.versions[p.index]; state.panel = null; playVideo(v, p.match); }
     else if (code === K.BACK || code === K.ESC || code === K.LEFT) { state.panel = null; showReplays(true); }
     return true;
   }
@@ -1431,12 +1563,12 @@
       if (r.row === R_HERO) {
         var hero = heroMatch();
         if (!hero) { return true; }
-        if (c === 1) { openVersions(hero); } else { playVideo(hero.versions[0]); }
+        if (c === 1) { openVersions(hero); } else { playVideo(hero.versions[0], hero); }
       } else if (r.row === R_LEAGUES) {
         r.row = R_FULL; showReplays(true);
       } else if (r.row === R_FULL || (r.row === R_TEAM && it && !it.set)) {
         if (!it) { return true; }
-        if (it.versions.length > 1) { openVersions(it); } else { playVideo(it.versions[0]); }
+        if (it.versions.length > 1) { openVersions(it); } else { playVideo(it.versions[0], it); }
       } else if (r.row === R_HL) {
         if (it) { playVideo(it.v); }
       } else if (r.row === R_CATCH) {
@@ -1475,7 +1607,7 @@
       var n = parseInt(state.digits, 10);
       state.digits = '';
       showDigits('');
-      if (n >= 1 && n <= list.length) { playChannel(list[n - 1]); } else { toast('沒有第 ' + n + ' 台  No channel ' + n); }
+      if (n >= 1 && n <= list.length) { playChannel(list[n - 1]); } else { toast(T('沒有第 ' + n + ' 台', 'No channel ' + n)); }
     };
     // Two digits, or a digit that can't start a two-digit channel number, go straight away.
     if (state.digits.length === 2 || parseInt(state.digits, 10) * 10 > list.length) { finish(); }
@@ -1511,7 +1643,7 @@
     var v = store('vod');
     if (v && v.url && path().indexOf(v.url.replace(/\/sports\/play\/1/, '')) !== -1) { return v.title; }
     if (v && v.url === path()) { return v.title; }
-    return trim((document.title || '').split('|')[0]) || '重播 Replay';
+    return trim((document.title || '').split('|')[0]) || T('重播', 'Replay');
   }
 
   function showPlayer(isVod) {
@@ -1523,26 +1655,26 @@
     if (isVod) {
       title = vodTitle();
       var pm = parseMatch(title);
-      label = pm.date || 'REPLAY';
-      sub = (pm.league ? pm.league + ' · ' : '') + (pm.version || '重播 Replay');
+      label = pm.date || T('重播', 'REPLAY');
+      sub = (pm.league ? pm.league + ' · ' : '') + (pm.version || T('重播', 'Replay'));
       title = pm.home ? matchLine(pm) : title;
     } else {
-      var ch = currentChannel() || { name: '頻道', num: '' };
+      var ch = currentChannel() || { name: T('頻道', 'Channel'), num: '' };
       var before = store('watching');
       if (before && before.path && before.path !== playPathOf(path())) { store('prev', before); }
       store('watching', { path: playPathOf(path()), name: ch.name });
       store('last', { path: playPathOf(path()), name: ch.name });
-      label = ch.num ? pad(ch.num) : 'LIVE';
+      label = ch.num ? pad(ch.num) : T('直播', 'LIVE');
       title = ch.name;
       var row = null, rows = guideRows(state.guide || {});
       for (var i = 0; i < rows.length; i++) { if (rows[i].ch.path === ch.path) { row = rows[i]; } }
       if (row && row.now) { var p2 = parseMatch(row.now.title); title = p2.home ? matchLine(p2) : row.now.title; }
-      sub = 'LIVE  ·  ' + ch.name;
+      sub = T('直播', 'LIVE') + '  ·  ' + ch.name;
     }
     var center = el('div', 'etv-center');
     center.id = 'etv-status';
-    center.appendChild(el('div', 'etv-big', '正在開啟 ' + title + ' …'));
-    center.appendChild(el('div', 'etv-small2', 'Starting ' + title));
+    center.appendChild(el('div', 'etv-big', T('正在開啟 ', 'Starting ') + title + ' …'));
+    center.appendChild(el('div', 'etv-small2', T('請稍候', 'One moment')));
     app.appendChild(center);
 
     var strip = el('div', 'etv-strip etv-hide');
@@ -1599,7 +1731,9 @@
     state.app.style.background = 'transparent';
     var s = document.getElementById('etv-status');
     if (s) { s.parentNode.removeChild(s); }
+    if (state.mode === 'vod') { resumeIfSwitched(v); }
     showInfo();
+    soundHintSoon();
   }
 
   function elevate(v) {
@@ -1639,7 +1773,7 @@
         p.catch(function () {
           state.needsOk = true;
           var s = document.getElementById('etv-status');
-          if (s) { s.firstChild.textContent = '按 OK 開始播放'; s.lastChild.textContent = 'Press OK to start'; }
+          if (s) { s.firstChild.textContent = T('按 OK 開始播放', 'Press OK to start'); s.lastChild.textContent = T('電視在等你按 OK', 'The TV is waiting for OK'); }
         });
       }
     } catch (e) { /* ignore */ }
@@ -1670,12 +1804,12 @@
     state.app.style.background = '';
     var box = el('div', 'etv-center');
     box.style.top = '26%';
-    box.appendChild(el('div', 'etv-big', '影片沒有開始'));
-    box.appendChild(el('div', 'etv-small2', 'The video didn\'t start. You may need to sign in, or ELTA is showing a message.'));
+    box.appendChild(el('div', 'etv-big', T('影片沒有開始', 'The video didn\'t start')));
+    box.appendChild(el('div', 'etv-small2', T('可能要先登入，或 ELTA 有訊息要給你看。', 'You may need to sign in, or ELTA is showing a message.')));
     var row = el('div', 'etv-tiles');
-    row.appendChild(tile('再試一次', 'Try again', function () { window.location.reload(); }));
-    row.appendChild(tile('登入', 'Sign in', function () { go('/member/login'); }));
-    row.appendChild(tile('ELTA 原網頁', 'See ELTA\'s message', showPage));
+    row.appendChild(tile(T('再試一次', 'Try again'), '', function () { window.location.reload(); }));
+    row.appendChild(tile(T('登入', 'Sign in'), '', function () { go('/member/login'); }));
+    row.appendChild(tile(T('ELTA 原網頁', 'ELTA\'s page'), T('看 ELTA 的訊息', 'See ELTA\'s message'), showPage));
     box.appendChild(row);
     state.app.appendChild(box);
     focusApp(appTargets()[0]);
@@ -1712,7 +1846,7 @@
     var step = s.n <= 3 ? 10 : s.n <= 6 ? 30 : s.n <= 10 ? 60 : 180;
     s.target = Math.max(0, Math.min(v.duration - 1, s.target + dir * step));
     s.last = t;
-    s.label = (dir > 0 ? '▶▶ +' : '◀◀ -') + (step >= 60 ? step / 60 + ' 分 min' : step + ' 秒 s');
+    s.label = (dir > 0 ? '▶▶ +' : '◀◀ -') + (step >= 60 ? step / 60 + T(' 分', ' min') : step + T(' 秒', ' s'));
     if (state.seekHide) { clearTimeout(state.seekHide); }
     drawSeek();
     commitSeekSoon(window.__etvTestShort ? 15 : 900);
@@ -1755,13 +1889,24 @@
     if (bar) { bar.parentNode.removeChild(bar); }
   }
 
+  function seekShown() { return !!(state.app && state.app.querySelector('.etv-seek')); }
+
+  // Up or Back while the bar is up: put it away. A move you haven't confirmed is dropped.
+  function closeSeek() {
+    if (state.seekTimer) { clearTimeout(state.seekTimer); state.seekTimer = null; }
+    if (state.seekHide) { clearTimeout(state.seekHide); state.seekHide = null; }
+    state.seek = null;
+    state.minDigits = '';
+    hideSeek();
+  }
+
   // Number keys in a replay: type the minute to jump to (e.g. 6 7 = 67:00).
   function seekDigit(d) {
     var v = mainVideo();
     if (!canSeek(v)) { return; }
     state.minDigits = (state.minDigits + d).slice(-3);
     var min = parseInt(state.minDigits, 10);
-    state.seek = { target: Math.min(v.duration - 1, min * 60), n: 0, dir: 0, last: Date.now(), label: '跳到 Go to ' + min + ':00' };
+    state.seek = { target: Math.min(v.duration - 1, min * 60), n: 0, dir: 0, last: Date.now(), label: T('跳到 ', 'Go to ') + min + ':00' };
     drawSeek();
     if (state.seekTimer) { clearTimeout(state.seekTimer); }
     state.seekTimer = setTimeout(function () { state.minDigits = ''; commitSeek(); }, window.__etvTestShort ? 15 : 1500);
@@ -1779,7 +1924,7 @@
     var tb = document.querySelector('#etv-info b');
     head.appendChild(el('span', 'etv-seektitle', tb ? tb.textContent : ''));
     if (s && s.label) { head.appendChild(el('span', 'etv-seeklbl', s.label)); }
-    if (v.paused && !s) { head.appendChild(el('span', 'etv-seeklbl', '❚❚ 暫停 Paused')); }
+    if (v.paused && !s) { head.appendChild(el('span', 'etv-seeklbl', '❚❚ ' + T('暫停', 'Paused'))); }
     bar.appendChild(head);
     var row = el('div', 'etv-seekrow');
     var line = el('div', 'etv-seekline');
@@ -1800,7 +1945,10 @@
     row.appendChild(line);
     row.appendChild(el('span', 'etv-n etv-seekd', hms(v.duration)));
     bar.appendChild(row);
-    bar.appendChild(el('div', 'etv-seekhint', '◀ ▶ 快轉（按住更快）  ·  OK 確定 / 暫停  ·  數字鍵 跳到分鐘  ·  ▲ ▼ ±5 分'));
+    var foot = el('div', 'etv-seekfoot');
+    foot.appendChild(el('div', 'etv-seekhint', T('◀ ▶ 快轉（按住更快）  ·  OK 確定 / 暫停  ·  ▲ / Back 收起  ·  ▼ 聲音', '◀ ▶ Skip (hold for faster)  ·  OK Confirm / Pause  ·  ▲ / Back Hide  ·  ▼ Audio')));
+    foot.appendChild(soundButton(state.seekBtn));
+    bar.appendChild(foot);
     state.app.appendChild(bar);
   }
 
@@ -1815,10 +1963,32 @@
   }
 
   function vodKey(code) {
+    // On the bar's sound button: OK opens the menu, Up goes back to the line, Back hides the bar.
+    if (state.seekBtn && seekShown()) {
+      if (code === K.ENTER) { state.seekBtn = false; openSound(); return true; }
+      if (code === K.UP) { state.seekBtn = false; drawSeek(); fadeSeekLater(4000); return true; }
+      if (code === K.BACK || code === K.ESC) { closeSeek(); return true; }
+      if (code === K.DOWN || code === K.LEFT || code === K.RIGHT) { return true; }
+    }
+    state.seekBtn = false;
     if (code === K.LEFT || code === K.RW) { seekNudge(-1); return true; }
     if (code === K.RIGHT || code === K.FF) { seekNudge(1); return true; }
-    if (code === K.UP) { var v1 = mainVideo(); if (v1) { seekTo((state.seek ? state.seek.target : v1.currentTime) + 300, '+5 分 min'); } return true; }
-    if (code === K.DOWN) { var v2 = mainVideo(); if (v2) { seekTo((state.seek ? state.seek.target : v2.currentTime) - 300, '-5 分 min'); } return true; }
+    // Up: hide the bar when it's up, show it when it isn't.
+    if (code === K.UP) {
+      if (seekShown()) { closeSeek(); } else { drawSeek(); fadeSeekLater(4000); }
+      return true;
+    }
+    // Down: with the bar up, to its sound button; with the bar gone, nothing (his choice).
+    if (code === K.DOWN) {
+      if (seekShown()) {
+        state.seekBtn = true; state.seek = null;
+        if (state.seekHide) { clearTimeout(state.seekHide); }
+        drawSeek();
+      }
+      return true;
+    }
+    // Back with the bar up only hides it; with the bar gone, Back returns to Replays.
+    if ((code === K.BACK || code === K.ESC) && seekShown()) { closeSeek(); return true; }
     if (code >= 48 && code <= 57) { seekDigit(String(code - 48)); return true; }
     if (code === K.ENTER) {
       if (state.seek) { commitSeek(); return true; }
@@ -1831,13 +2001,176 @@
   }
 
 
+  /* ---------- player: sound (Red) ---------- */
+  // One menu for every sound choice: the stream's own audio tracks (Chinese / English
+  // commentary, when the stream carries more than one) and, on a replay, ELTA's other
+  // sound versions of the same match (原音, 雙語 ...). Hidden when there's only one choice.
+
+  var SOUND_VER = /主播|原音|雙語|英語|英文|English|國語|中文|現場音|粵語/i;
+  var LANGS = [
+    [/^(zh|zho|chi|cmn|chinese|mandarin)|中文|國語|華語/i, '中文', 'Chinese'],
+    [/^(yue|cantonese)|粵/i, '粵語', 'Cantonese'],
+    [/^(en|eng|english)|英/i, '英文', 'English'],
+    [/^(ja|jpn|japanese)|日/i, '日文', 'Japanese'],
+    [/^(ko|kor|korean)|韓/i, '韓文', 'Korean'],
+    [/原音|natural|ambient|stadium|nat\b/i, '原音（現場聲）', 'Stadium sound']
+  ];
+
+  function trackName(t, i) {
+    var label = trim(String((t && (t.label || t.name)) || ''));
+    var code = trim(String((t && (t.language || t.lang)) || ''));
+    for (var k = 0; k < LANGS.length; k++) {
+      if (LANGS[k][0].test(label) || LANGS[k][0].test(code)) { return T(LANGS[k][1], LANGS[k][2]); }
+    }
+    if (label && !/^(und|track ?\d*|audio ?\d*|default)$/i.test(label)) { return label; }
+    return T('聲道 ', 'Track ') + (i + 1);
+  }
+
+  // The stream's audio tracks: JW Player, Video.js, or the video element itself.
+  function streamTracks() {
+    try {
+      var j = window.jwplayer && window.jwplayer();
+      if (j && j.getAudioTracks) {
+        var a = j.getAudioTracks() || [], cur = j.getCurrentAudioTrack ? j.getCurrentAudioTrack() : 0;
+        if (a.length) {
+          return a.map(function (t, i) {
+            return { name: trackName(t, i), on: i === cur, act: function () { j.setCurrentAudioTrack(i); } };
+          });
+        }
+      }
+    } catch (e) { /* not JW Player */ }
+    try {
+      var ps = window.videojs && window.videojs.getPlayers ? window.videojs.getPlayers() : null;
+      for (var id in ps || {}) {
+        var at = ps[id] && ps[id].audioTracks && ps[id].audioTracks();
+        if (at && at.length) {
+          var out = [];
+          for (var n = 0; n < at.length; n++) {
+            (function (i) {
+              out.push({ name: trackName(at[i], i), on: !!at[i].enabled, act: function () {
+                for (var m = 0; m < at.length; m++) { at[m].enabled = m === i; }
+              } });
+            })(n);
+          }
+          return out;
+        }
+      }
+    } catch (e) { /* not Video.js */ }
+    var v = mainVideo(), nat = v && v.audioTracks;
+    if (nat && nat.length) {
+      var list = [];
+      for (var q = 0; q < nat.length; q++) {
+        (function (i) {
+          list.push({ name: trackName(nat[i], i), on: !!nat[i].enabled, act: function () {
+            for (var m = 0; m < nat.length; m++) { nat[m].enabled = m === i; }
+          } });
+        })(q);
+      }
+      return list;
+    }
+    return [];
+  }
+
+  // ELTA's other sound versions of this replay (saved when it was opened from Replays).
+  function soundVersions() {
+    if (state.mode !== 'vod') { return []; }
+    var vod = store('vod');
+    if (!vod || !vod.versions) { return []; }
+    var vs = vod.versions.filter(function (x) { return SOUND_VER.test(x.label); });
+    if (vs.length < 2) { return []; }
+    return vs.map(function (x) {
+      return { name: x.label, sub: T('ELTA 的另一個版本', 'Another ELTA version'), on: x.url === vod.url, act: function () {
+        var vid = mainVideo();
+        store('resume', { url: x.url, t: vid && isFinite(vid.currentTime) ? Math.floor(vid.currentTime) : 0 });
+        store('vod', { title: x.title, url: x.url, versions: vod.versions });
+        go(x.url);
+      } };
+    });
+  }
+
+  function soundChoices() {
+    var t = streamTracks();
+    var out = t.length > 1 ? t : [];
+    return out.concat(soundVersions());
+  }
+
+  function hasSound() { return soundChoices().length > 1; }
+
+  // The 聲音 / Audio button on the replay bar. Greyed when there's only one sound.
+  function soundButton(focused) {
+    var on = hasSound();
+    return el('span', 'etv-sbtn etv-soundbtn' + (on ? '' : ' etv-dis') + (focused ? ' etv-focus' : ''),
+      T('聲音', 'Audio') + (on ? '' : T('（只有一種）', ' (only one)')));
+  }
+
+  function openSound() {
+    var items = soundChoices();
+    if (items.length < 2) { toast(T('這裡只有一種聲音', 'Only one sound here'), 2500); return; }
+    var at = 0;
+    for (var i = 0; i < items.length; i++) { if (items[i].on) { at = i; break; } }
+    closeSeek();
+    state.panel = { kind: 'sound', items: items, index: at };
+    drawSound();
+  }
+
+  function drawSound() {
+    var p = state.panel;
+    var old = state.app.querySelector('.etv-list');
+    if (old) { old.parentNode.removeChild(old); }
+    var box = el('div', 'etv-list etv-sound');
+    var h = el('h2', '', T('聲音', 'AUDIO'));
+    h.appendChild(el('small', '', T('OK 選擇  ·  Back 關閉', 'OK picks  ·  Back closes')));
+    box.appendChild(h);
+    p.items.forEach(function (it, i) {
+      var row = el('div', 'etv-item' + (i === p.index ? ' etv-focus' : '') + (it.on ? ' etv-on' : ''), it.name);
+      row.insertBefore(el('i', 'etv-n', it.on ? '✓' : String(i + 1)), row.firstChild);
+      if (it.sub) { row.appendChild(el('small', '', it.sub)); }
+      box.appendChild(row);
+    });
+    state.app.appendChild(box);
+  }
+
+  function soundKey(code) {
+    var p = state.panel, n = p.items.length;
+    if (code === K.UP) { p.index = (p.index - 1 + n) % n; drawSound(); }
+    else if (code === K.DOWN) { p.index = (p.index + 1) % n; drawSound(); }
+    else if (code === K.ENTER) {
+      var it = p.items[p.index];
+      closePanel();
+      if (!it.on) { it.act(); toast(T('聲音：', 'Audio: ') + it.name, 2500); }
+    }
+    else if (code >= 49 && code <= 57 && code - 49 < n) { p.index = code - 49; drawSound(); }
+    else if (code === K.BACK || code === K.ESC || code === K.RED || code === K.LEFT) { closePanel(); }
+    return true;
+  }
+
+  // A replay switched to another sound version carries on from the same minute.
+  function resumeIfSwitched(v) {
+    var r = store('resume');
+    if (!r || !r.url || !v) { return; }
+    if (path().indexOf(r.url.replace(/\/sports\/play\/1/, '')) === -1 && r.url !== path()) { return; }
+    store('resume', null);
+    if (r.t > 5) { try { v.currentTime = r.t; } catch (e) { /* ignore */ } }
+  }
+
+  // Say once per video when there is a choice of sound.
+  function soundHintSoon() {
+    setTimeout(function () {
+      if ((state.mode === 'vod' || state.mode === 'player') && state.playing && hasSound()) {
+        toast(state.mode === 'vod'
+          ? T('有其他聲音：按 ▲ 叫出進度列，再按 ▼ 到「聲音」', 'More sound options: ▲ for the bar, then ▼ to Audio')
+          : T('有其他聲音：按 OK 叫出頻道表，再按 ▲ 到「聲音」', 'More sound options: OK for the guide, then ▲ to Audio'), 4500);
+      }
+    }, window.__etvTestShort ? 20 : 2000);
+  }
+
   /* ---------- player: OK opens the guide at the bottom ---------- */
 
   function openDock() {
     var rows = guideRows(state.guide || {}), cur = currentChannel();
     var at = 0;
     for (var i = 0; i < rows.length; i++) { if (cur && rows[i].ch.path === cur.path) { at = i; } }
-    state.panel = { kind: 'dock', rows: rows, index: at, current: cur ? cur.path : null };
+    state.panel = { kind: 'dock', rows: rows, index: at, current: cur ? cur.path : null, zone: 'rows', btn: 0 };
     drawDock();
     if (!state.guide) { loadGuide(function (g) { state.guide = g; if (state.panel && state.panel.kind === 'dock') { state.panel.rows = guideRows(g); drawDock(); } }); }
   }
@@ -1848,13 +2181,20 @@
     if (old) { old.parentNode.removeChild(old); }
     var dock = el('div', 'etv-dock');
     var head = el('div', 'etv-dockhead');
-    head.appendChild(el('span', 'etv-label', 'CHANNELS'));
-    head.appendChild(el('span', 'etv-label etv-off', '◀ ▶ 換台 CHANNEL   黃鍵 回看 YELLOW CATCH-UP'));
+    head.appendChild(el('span', 'etv-label', T('頻道', 'CHANNELS')));
+    var btns = el('span', 'etv-dockbtns');
+    dockButtons().forEach(function (b, i) {
+      btns.appendChild(el('span', 'etv-sbtn' + (b.off ? ' etv-dis' : '') + (p.zone === 'btns' && p.btn === i ? ' etv-focus' : ''), b.name));
+    });
+    head.appendChild(btns);
+    head.appendChild(el('span', 'etv-label etv-off', p.zone === 'btns'
+      ? T('◀ ▶ 選擇  ·  OK 確定  ·  ▼ 回頻道', '◀ ▶ Choose  ·  OK Select  ·  ▼ Channels')
+      : T('▲ 選項  ·  ◀ ▶ 換台  ·  OK 觀看', '▲ Options  ·  ◀ ▶ Channel  ·  OK Watch')));
     var c = el('div', 'etv-clock etv-n', clock());
     head.appendChild(c);
     dock.appendChild(head);
     var first = Math.max(0, Math.min(p.index - 1, p.rows.length - 3));
-    drawGuide(dock, p.rows, { first: first, count: 3, focusRow: p.index, focusCol: 0, current: p.current });
+    drawGuide(dock, p.rows, { first: first, count: 3, focusRow: p.zone === 'btns' ? -1 : p.index, focusCol: 0, current: p.current });
     state.app.appendChild(dock);
   }
 
@@ -1865,14 +2205,49 @@
     state.panel = null;
   }
 
+  // The dock's buttons: sound, catch-up, previous channel (no colour keys needed).
+  function dockButtons() {
+    var cur = currentChannel(), prev = store('prev');
+    return [
+      { name: T('聲音', 'Audio'), off: !hasSound(), act: function () { openSound(); } },
+      { name: T('回看', 'Catch-up'), off: !(cur && CATCHUP_CH.test(cur.name)), act: function () { openCatchup(); } },
+      { name: T('上一台', 'Previous'), off: !(prev && prev.path && prev.path !== playPathOf(path())), act: prevChannel }
+    ];
+  }
+
+  function prevChannel() {
+    var last = store('prev');
+    if (last && last.path && last.path !== playPathOf(path())) {
+      playChannel(findChannel(last.path) || { path: last.path, name: last.name, num: '' });
+      return true;
+    }
+    toast(T('還沒有上一台', 'No previous channel yet'));
+    return false;
+  }
+
   function dockKey(code) {
     var p = state.panel, n = p.rows.length;
+    if (p.zone === 'btns') {
+      var bs = dockButtons();
+      if (code === K.LEFT) { p.btn = Math.max(0, p.btn - 1); drawDock(); }
+      else if (code === K.RIGHT) { p.btn = Math.min(bs.length - 1, p.btn + 1); drawDock(); }
+      else if (code === K.DOWN) { p.zone = 'rows'; drawDock(); }
+      else if (code === K.ENTER) {
+        var b = bs[p.btn];
+        if (b.off && p.btn === 0) { toast(T('這台只有一種聲音', 'Only one sound on this channel')); return true; }
+        closePanel(); b.act();
+      }
+      else if (code === K.BACK || code === K.ESC || code === K.UP) { closePanel(); }
+      return true;
+    }
     if (!n) { closePanel(); return true; }
+    if (code === K.UP && p.index === 0) { p.zone = 'btns'; p.btn = 0; drawDock(); return true; }
     if (code === K.UP) { p.index = (p.index - 1 + n) % n; drawDock(); }
     else if (code === K.DOWN) { p.index = (p.index + 1) % n; drawDock(); }
     else if (code === K.ENTER) { var ch = p.rows[p.index].ch; closePanel(); playChannel(ch); }
     else if (code === K.YELLOW) { closePanel(); openCatchup(); }
     else if (code === K.LEFT || code === K.RIGHT) { closePanel(); zap(code === K.LEFT ? -1 : 1); }
+    else if (code === K.RED && hasSound()) { closePanel(); openSound(); }
     else if (code === K.BACK || code === K.ESC || code === K.RED) { closePanel(); }
     return true;
   }
@@ -1924,7 +2299,7 @@
 
   function openCatchup() {
     var cur = currentChannel();
-    if (!cur || !CATCHUP_CH.test(cur.name)) { toast('這台沒有回看  No catch-up on this channel'); return; }
+    if (!cur || !CATCHUP_CH.test(cur.name)) { toast(T('這台沒有回看', 'No catch-up on this channel')); return; }
     var rows = scheduleRows();
     var at = 0;
     for (var i = 0; i < rows.length; i++) { if (rows[i].live) { at = i; } }
@@ -1938,10 +2313,10 @@
     if (old) { old.parentNode.removeChild(old); }
     var box = el('div', 'etv-list');
     var day = scheduleDay();
-    var h = el('h2', '', 'CATCH-UP');
-    h.appendChild(el('small', '', (day ? day.label : '') + '  ◀ ▶ 換日 Day'));
+    var h = el('h2', '', T('回看', 'CATCH-UP'));
+    h.appendChild(el('small', '', (day ? day.label : '') + T('  ◀ ▶ 換日', '  ◀ ▶ Day')));
     box.appendChild(h);
-    if (!p.rows.length) { box.appendChild(el('div', 'etv-empty', '找不到節目表。Couldn\'t find this channel\'s schedule.')); }
+    if (!p.rows.length) { box.appendChild(el('div', 'etv-empty', T('找不到這台的節目表。', 'Couldn\'t find this channel\'s schedule.'))); }
     var first = Math.max(0, Math.min(p.index - 4, p.rows.length - 9));
     for (var i = first; i < Math.min(p.rows.length, first + 9); i++) {
       var r = p.rows[i];
@@ -1968,7 +2343,7 @@
       var r = p.rows[p.index];
       closePanel();
       r.btn.click();
-      toast((r.live ? '直播 Live  ' : '回看 Catch-up  ') + r.time + '  ' + r.title, 3500);
+      toast((r.live ? T('直播  ', 'Live  ') : T('回看  ', 'Catch-up  ')) + r.time + '  ' + r.title, 3500);
       showInfo();
     } else if (code === K.BACK || code === K.ESC || code === K.YELLOW) { closePanel(); }
     return true;
@@ -2048,13 +2423,13 @@
   function openAccount() {
     noteSignIn(document);
     if (state.signedIn === true) { showAccount(); return; }
-    if (state.signedIn === false) { go('/member/login'); return; }
+    if (state.signedIn === false) { showAccount('out'); return; }
     showAccount('checking');
     fetchDoc('/', function (doc) {
       if (state.mode !== 'account') { return; }
       if (doc && !state.account) { state.account = accountName(doc); }
-      if (state.signedIn === false) { go('/member/login'); return; }
-      showAccount(state.signedIn === true ? null : 'unknown');
+      if (doc && !state.logoutUrl) { state.logoutUrl = logoutLink(doc); }
+      showAccount(state.signedIn === true ? null : (state.signedIn === false ? 'out' : 'unknown'));
     });
   }
 
@@ -2062,30 +2437,67 @@
     if (path() === HOME_PATH) { showHome(); } else { go(HOME_PATH); }
   }
 
-  function showAccount(how) {
+  // ELTA's own sign-out link, when its header shows one.
+  function logoutLink(doc) {
+    var as = (doc || document).querySelectorAll('a');
+    for (var i = 0; i < as.length; i++) {
+      var h = as[i].getAttribute('href') || '', t = trim(as[i].textContent);
+      if (/logout|signout/i.test(h) || t === '登出' || /^log ?out$/i.test(t)) { return h && !/^javascript/i.test(h) ? h : null; }
+    }
+    return null;
+  }
+
+  // Settings: the ELTA account (signed in or not, sign in / out) and the app's language.
+  function showAccount(how, focusLang) {
     state.mode = 'account';
     stopPlayback();
     var app = makeApp('solid');
     topBar(app, 'account', -1);
-    var form = el('div', 'etv-form');
-    form.appendChild(el('h1', '', '帳號 Account'));
+    var form = el('div', 'etv-form etv-settings');
+    form.appendChild(el('h1', '', T('設定', 'Settings')));
+    form.appendChild(el('h2', '', T('帳號', 'Account')));
     if (how === 'checking') {
-      form.appendChild(el('div', 'etv-acct', '檢查中…  Checking…'));
+      form.appendChild(el('div', 'etv-acct', T('檢查中…', 'Checking…')));
+    } else if (how === 'out') {
+      form.appendChild(el('div', 'etv-acct etv-acct-out', T('未登入', 'Not signed in')));
+      form.appendChild(el('p', '', T('用你的 ELTA 帳號登入一次就好。', 'Sign in once with your ELTA account.')));
+      form.appendChild(formButton(T('登入', 'Sign in'), function () { go('/member/login'); }));
     } else if (how === 'unknown') {
-      form.appendChild(el('div', 'etv-acct etv-acct-unsure', '看不出是否已登入  Couldn\'t tell if you\'re signed in'));
-      form.appendChild(el('p', '', '如果直播能看，就是已登入。If live channels play, you\'re signed in.'));
-      form.appendChild(formButton('登入 Sign in', function () { go('/member/login'); }));
-      form.appendChild(formButton('回直播 Back to LIVE', leaveAccount, true));
+      form.appendChild(el('div', 'etv-acct etv-acct-unsure', T('看不出是否已登入', 'Couldn\'t tell if you\'re signed in')));
+      form.appendChild(el('p', '', T('如果直播能看，就是已登入。', 'If live channels play, you\'re signed in.')));
+      form.appendChild(formButton(T('登入', 'Sign in'), function () { go('/member/login'); }));
     } else {
       if (!state.account) { state.account = accountName(document); }
-      form.appendChild(el('div', 'etv-acct', '✓ 已登入  Signed in'));
-      form.appendChild(el('p', 'etv-acctname', state.account ? state.account : '已用你的 ELTA 帳號登入。Signed in with your ELTA account.'));
-      form.appendChild(formButton('回直播 Back to LIVE', leaveAccount));
-      form.appendChild(formButton('重播 Replays', function () { if (path() === HOME_PATH) { showReplays(); } else { go(HOME_PATH + '#replays'); } }, true));
+      form.appendChild(el('div', 'etv-acct', '✓ ' + T('已登入', 'Signed in')));
+      form.appendChild(el('p', 'etv-acctname', state.account ? state.account : T('已用你的 ELTA 帳號登入。', 'Signed in with your ELTA account.')));
+      var out = logoutLink(document) || state.logoutUrl;
+      if (out) {
+        var ob = formButton(T('登出', 'Sign out'), function () {
+          if (!ob.__armed) { ob.__armed = true; ob.textContent = T('再按一次 OK 確定登出', 'Press OK again to sign out'); return; }
+          go(out);
+        }, true);
+        form.appendChild(ob);
+      }
     }
+    form.appendChild(el('h2', '', T('語言', 'Language')));
+    var langRow = el('div', 'etv-langs');
+    [['zh', '繁體中文'], ['en', 'English']].forEach(function (o) {
+      var b = formButton((lang() === o[0] ? '✓ ' : '') + o[1], function () {
+        store('lang', o[0]);
+        showAccount(how, o[0]);
+      }, lang() !== o[0]);
+      b.setAttribute('data-lang', o[0]);
+      langRow.appendChild(b);
+    });
+    form.appendChild(langRow);
+    form.appendChild(el('p', 'etv-note', T('只改 myELTA 自己的字；比賽和隊名照 ELTA 原樣。', 'Changes myELTA\'s own words; match and team names stay as ELTA writes them.')));
+    form.appendChild(formButton(T('ELTA 原網頁（修問題用，Back 回來）', 'ELTA\'s own page (for fixes; Back returns)'), showPage, true));
     app.appendChild(form);
-    footer(app, [['OK', '選擇 Select'], ['Back', '直播 LIVE']]);
-    var first = appTargets()[0];
+    footer(app, [['OK', T('選擇', 'Select')], ['Back', T('直播', 'LIVE')]]);
+    // Focus: the language just picked; else Sign in when signed out; else the current language.
+    var pick = app.querySelector('[data-lang="' + (focusLang || lang()) + '"]');
+    var signedOut = how === 'out' || how === 'unknown' || how === 'checking';
+    var first = (focusLang || !signedOut ? pick : appTargets()[0]) || appTargets()[0];
     if (first) { focusApp(first); }
     if (!how && !state.account && !state.accountAsked) {
       // ELTA's header may only say who you are on its front page.
@@ -2105,25 +2517,25 @@
     var app = makeApp('solid');
     topBar(app, 'account', -1);
     var form = el('div', 'etv-form');
-    form.appendChild(el('h1', '', '帳號 Account'));
-    form.appendChild(el('div', 'etv-acct etv-acct-out', '未登入  Not signed in'));
-    form.appendChild(el('p', '', '用你的 ELTA 帳號登入一次就好。Sign in once with your ELTA account.'));
+    form.appendChild(el('h1', '', T('登入 ELTA', 'Sign in to ELTA')));
+    form.appendChild(el('div', 'etv-acct etv-acct-out', T('未登入', 'Not signed in')));
+    form.appendChild(el('p', '', T('用你的 ELTA 帳號登入一次就好。', 'Sign in once with your ELTA account.')));
     var email = el('input');
     email.type = 'email';
     email.placeholder = 'Email';
     email.setAttribute('autocomplete', 'username');
     var pass = el('input');
     pass.type = 'password';
-    pass.placeholder = '密碼 Password';
+    pass.placeholder = T('密碼', 'Password');
     pass.setAttribute('autocomplete', 'current-password');
     form.appendChild(email);
     form.appendChild(pass);
     var msg = el('div', 'etv-msg', '');
-    form.appendChild(formButton('登入 Sign in', function () { submitSignin(email, pass, msg); }));
-    form.appendChild(formButton('改用 ELTA 原登入頁 Use ELTA\'s sign-in page', showPage, true));
+    form.appendChild(formButton(T('登入', 'Sign in'), function () { submitSignin(email, pass, msg); }));
+    form.appendChild(formButton(T('改用 ELTA 原登入頁', 'Use ELTA\'s sign-in page'), showPage, true));
     form.appendChild(msg);
     app.appendChild(form);
-    footer(app, [['OK', '輸入 Type'], ['Back', '直播 LIVE']]);
+    footer(app, [['OK', T('輸入', 'Type')], ['Back', T('直播', 'LIVE')]]);
     focusApp(email);
     // ELTA may draw its header after we start; if it then says signed in, show that instead.
     var looks = 0;
@@ -2188,13 +2600,13 @@
   }
 
   function submitSignin(email, pass, msg) {
-    if (!email.value || !pass.value) { msg.textContent = '請輸入 Email 和密碼  Enter your email and password'; return; }
+    if (!email.value || !pass.value) { msg.textContent = T('請輸入 Email 和密碼', 'Enter your email and password'); return; }
     var f = eltaLoginFields();
-    if (!f) { msg.textContent = '找不到 ELTA 的登入欄位，請改用原登入頁  Use ELTA\'s sign-in page'; return; }
+    if (!f) { msg.textContent = T('找不到 ELTA 的登入欄位，請改用原登入頁', 'Couldn\'t find ELTA\'s sign-in fields: use ELTA\'s sign-in page'); return; }
     setNativeValue(f.user, email.value);
     setNativeValue(f.pw, pass.value);
     pass.value = '';          // don't keep the password on our screen
-    msg.textContent = '登入中…  Signing in…';
+    msg.textContent = T('登入中…', 'Signing in…');
     if (f.submit) { f.submit.click(); }
     else if (f.form && f.form.requestSubmit) { f.form.requestSubmit(); }
     else if (f.form) { f.form.submit(); }
@@ -2207,13 +2619,13 @@
     var check = function () {
       if (state.mode !== 'signin' || !isLoginPage()) { return; }
       noteSignIn(document);
-      if (state.signedIn === true) { showAccount(); toast('已登入  Signed in'); return; }
+      if (state.signedIn === true) { showAccount(); toast(T('已登入', 'Signed in')); return; }
       checks++;
       var said = eltaMessage();
       if (said) {
-        msg.textContent = 'ELTA：' + said + '  (藍鍵看原網頁 Blue shows ELTA\'s page)';
+        msg.textContent = 'ELTA：' + said + T('  （也可以改用 ELTA 原登入頁）', '  (or use ELTA\'s sign-in page)');
       } else if (checks >= 5) {
-        msg.textContent = '還沒登入成功，請改用 ELTA 原登入頁  Not signed in yet: try ELTA\'s sign-in page';
+        msg.textContent = T('還沒登入成功，請改用 ELTA 原登入頁', 'Not signed in yet: try ELTA\'s sign-in page');
         return;
       }
       setTimeout(check, window.__etvTestShort ? 20 : 2000);
@@ -2228,17 +2640,17 @@
     var app = makeApp('solid');
     topBar(app, 'replays', -1);
     var form = el('div', 'etv-form');
-    form.appendChild(el('h1', '', '我的球隊 My team'));
-    form.appendChild(el('p', '', '輸入 ELTA 標題裡的隊名，例如「利物浦」。Type the team name as ELTA writes it.'));
+    form.appendChild(el('h1', '', T('我的球隊', 'My team')));
+    form.appendChild(el('p', '', T('輸入 ELTA 標題裡的隊名，例如「利物浦」。', 'Type the team name as ELTA writes it, for example 利物浦.')));
     var input = el('input');
     input.type = 'text';
-    input.placeholder = '隊名 Team';
+    input.placeholder = T('隊名', 'Team');
     input.value = store('team') || '';
     form.appendChild(input);
     var msg = el('div', 'etv-msg', '');
-    form.appendChild(formButton('儲存 Save', function () {
+    form.appendChild(formButton(T('儲存', 'Save'), function () {
       var t = trim(input.value);
-      if (!t) { msg.textContent = '請輸入隊名  Type a team name'; return; }
+      if (!t) { msg.textContent = T('請輸入隊名', 'Type a team name'); return; }
       store('team', t);
       if (state.rep) { state.rep.team = null; }
       state.r.row = R_TEAM; state.r.cols[R_TEAM] = 0;
@@ -2246,7 +2658,7 @@
       loadTeam(t, function (vids) { repData().team = vids; repaintReplays(); });
     }));
     if (store('team')) {
-      form.appendChild(formButton('移除球隊 Remove team', function () {
+      form.appendChild(formButton(T('移除球隊', 'Remove team'), function () {
         try { window.localStorage.removeItem('etv.team'); } catch (e) { /* ignore */ }
         if (state.rep) { state.rep.team = null; }
         showReplays(true);
@@ -2254,7 +2666,7 @@
     }
     form.appendChild(msg);
     app.appendChild(form);
-    footer(app, [['OK', '輸入 Type'], ['Back', '重播 Replays']]);
+    footer(app, [['OK', T('輸入', 'Type')], ['Back', T('重播', 'Replays')]]);
     focusApp(input);
   }
 
@@ -2271,7 +2683,7 @@
     if (app) { app.parentNode.removeChild(app); }
     state.app = null;
     document.documentElement.classList.remove('etv-on');
-    var b = el('div', '', 'ELTA 原網頁 · Back 回到 myELTA');
+    var b = el('div', '', T('ELTA 原網頁 · Back 回到 myELTA', 'ELTA\'s page · Back returns to myELTA'));
     b.id = 'etv-badge';
     document.body.appendChild(b);
     state.focused = null;
@@ -2369,13 +2781,14 @@
     var vod = state.mode === 'vod';
     if (code === K.ENTER) {
       if (!state.playing && state.needsOk) { var v0 = mainVideo(); if (v0) { tryPlay(v0); } }
-      else if (vod) { togglePlay(); }
+      else if (vod) { vodKey(code); }   // confirms a seek, or pauses / plays and shows the bar
       else { openDock(); }
       return true;
     }
     if (code === K.PLAYPAUSE) { togglePlay(); return true; }
     if (code === K.PLAY) { var v1 = mainVideo(); if (v1) { tryPlay(v1); } showInfo(); return true; }
     if (code === K.PAUSE) { var v2 = mainVideo(); if (v2) { v2.pause(); } showInfo(); return true; }
+    if (vod && code === K.RED) { openSound(); return true; }   // Red: sound (Chinese / English, 原音 ...)
     if (vod && vodKey(code)) { return true; }
     if (code === K.RW) { seekNow(-10); return true; }
     if (code === K.FF) { seekNow(30); return true; }
@@ -2386,6 +2799,7 @@
     // Live: Left / Right change channel, Up / Down (or Red, or OK) open the guide dock.
     if (code === K.LEFT) { zap(-1); return true; }
     if (code === K.RIGHT) { zap(1); return true; }
+    if (code === K.RED && hasSound()) { openSound(); return true; }   // Red is sound only when there's a choice
     if (code === K.UP || code === K.DOWN || code === K.RED) { openDock(); return true; }
     if (code === K.BACK || code === K.ESC || code === K.STOP) { go(HOME_PATH); return true; }
     return true;
@@ -2420,6 +2834,7 @@
       if (state.panel.kind === 'dock') { return dockKey(code); }
       if (state.panel.kind === 'catchup') { return catchupKey(code); }
       if (state.panel.kind === 'versions') { return versionsKey(code); }
+      if (state.panel.kind === 'sound') { return soundKey(code); }
     }
 
     // Keys that work on every one of our screens
@@ -2432,7 +2847,7 @@
       if (last && last.path && last.path !== playPathOf(path())) {
         playChannel(findChannel(last.path) || { path: last.path, name: last.name, num: '' });
       } else if (state.mode === 'player') { showInfo(); }
-      else { toast('還沒有看過的頻道  Nothing watched yet'); }
+      else { toast(T('還沒有看過的頻道', 'Nothing watched yet')); }
       return true;
     }
     if (code === K.YELLOW) {
@@ -2446,7 +2861,7 @@
     var onTiles = appTargets().length > 0;
     if ((state.mode === 'player' || state.mode === 'vod') && !onTiles) { return playerKey(code); }
     if (state.mode === 'home') {
-      if (code === K.BACK || code === K.ESC) { toast('按遙控器的 Exit 離開  Press Exit to leave'); return true; }
+      if (code === K.BACK || code === K.ESC) { toast(T('按遙控器的 Exit 離開', 'Press Exit to leave')); return true; }
       homeKey(code);
       return true;
     }

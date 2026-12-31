@@ -73,13 +73,13 @@
   function openAccount() {
     noteSignIn(document);
     if (state.signedIn === true) { showAccount(); return; }
-    if (state.signedIn === false) { go('/member/login'); return; }
+    if (state.signedIn === false) { showAccount('out'); return; }
     showAccount('checking');
     fetchDoc('/', function (doc) {
       if (state.mode !== 'account') { return; }
       if (doc && !state.account) { state.account = accountName(doc); }
-      if (state.signedIn === false) { go('/member/login'); return; }
-      showAccount(state.signedIn === true ? null : 'unknown');
+      if (doc && !state.logoutUrl) { state.logoutUrl = logoutLink(doc); }
+      showAccount(state.signedIn === true ? null : (state.signedIn === false ? 'out' : 'unknown'));
     });
   }
 
@@ -87,30 +87,67 @@
     if (path() === HOME_PATH) { showHome(); } else { go(HOME_PATH); }
   }
 
-  function showAccount(how) {
+  // ELTA's own sign-out link, when its header shows one.
+  function logoutLink(doc) {
+    var as = (doc || document).querySelectorAll('a');
+    for (var i = 0; i < as.length; i++) {
+      var h = as[i].getAttribute('href') || '', t = trim(as[i].textContent);
+      if (/logout|signout/i.test(h) || t === '登出' || /^log ?out$/i.test(t)) { return h && !/^javascript/i.test(h) ? h : null; }
+    }
+    return null;
+  }
+
+  // Settings: the ELTA account (signed in or not, sign in / out) and the app's language.
+  function showAccount(how, focusLang) {
     state.mode = 'account';
     stopPlayback();
     var app = makeApp('solid');
     topBar(app, 'account', -1);
-    var form = el('div', 'etv-form');
-    form.appendChild(el('h1', '', '帳號 Account'));
+    var form = el('div', 'etv-form etv-settings');
+    form.appendChild(el('h1', '', T('設定', 'Settings')));
+    form.appendChild(el('h2', '', T('帳號', 'Account')));
     if (how === 'checking') {
-      form.appendChild(el('div', 'etv-acct', '檢查中…  Checking…'));
+      form.appendChild(el('div', 'etv-acct', T('檢查中…', 'Checking…')));
+    } else if (how === 'out') {
+      form.appendChild(el('div', 'etv-acct etv-acct-out', T('未登入', 'Not signed in')));
+      form.appendChild(el('p', '', T('用你的 ELTA 帳號登入一次就好。', 'Sign in once with your ELTA account.')));
+      form.appendChild(formButton(T('登入', 'Sign in'), function () { go('/member/login'); }));
     } else if (how === 'unknown') {
-      form.appendChild(el('div', 'etv-acct etv-acct-unsure', '看不出是否已登入  Couldn\'t tell if you\'re signed in'));
-      form.appendChild(el('p', '', '如果直播能看，就是已登入。If live channels play, you\'re signed in.'));
-      form.appendChild(formButton('登入 Sign in', function () { go('/member/login'); }));
-      form.appendChild(formButton('回直播 Back to LIVE', leaveAccount, true));
+      form.appendChild(el('div', 'etv-acct etv-acct-unsure', T('看不出是否已登入', 'Couldn\'t tell if you\'re signed in')));
+      form.appendChild(el('p', '', T('如果直播能看，就是已登入。', 'If live channels play, you\'re signed in.')));
+      form.appendChild(formButton(T('登入', 'Sign in'), function () { go('/member/login'); }));
     } else {
       if (!state.account) { state.account = accountName(document); }
-      form.appendChild(el('div', 'etv-acct', '✓ 已登入  Signed in'));
-      form.appendChild(el('p', 'etv-acctname', state.account ? state.account : '已用你的 ELTA 帳號登入。Signed in with your ELTA account.'));
-      form.appendChild(formButton('回直播 Back to LIVE', leaveAccount));
-      form.appendChild(formButton('重播 Replays', function () { if (path() === HOME_PATH) { showReplays(); } else { go(HOME_PATH + '#replays'); } }, true));
+      form.appendChild(el('div', 'etv-acct', '✓ ' + T('已登入', 'Signed in')));
+      form.appendChild(el('p', 'etv-acctname', state.account ? state.account : T('已用你的 ELTA 帳號登入。', 'Signed in with your ELTA account.')));
+      var out = logoutLink(document) || state.logoutUrl;
+      if (out) {
+        var ob = formButton(T('登出', 'Sign out'), function () {
+          if (!ob.__armed) { ob.__armed = true; ob.textContent = T('再按一次 OK 確定登出', 'Press OK again to sign out'); return; }
+          go(out);
+        }, true);
+        form.appendChild(ob);
+      }
     }
+    form.appendChild(el('h2', '', T('語言', 'Language')));
+    var langRow = el('div', 'etv-langs');
+    [['zh', '繁體中文'], ['en', 'English']].forEach(function (o) {
+      var b = formButton((lang() === o[0] ? '✓ ' : '') + o[1], function () {
+        store('lang', o[0]);
+        showAccount(how, o[0]);
+      }, lang() !== o[0]);
+      b.setAttribute('data-lang', o[0]);
+      langRow.appendChild(b);
+    });
+    form.appendChild(langRow);
+    form.appendChild(el('p', 'etv-note', T('只改 myELTA 自己的字；比賽和隊名照 ELTA 原樣。', 'Changes myELTA\'s own words; match and team names stay as ELTA writes them.')));
+    form.appendChild(formButton(T('ELTA 原網頁（修問題用，Back 回來）', 'ELTA\'s own page (for fixes; Back returns)'), showPage, true));
     app.appendChild(form);
-    footer(app, [['OK', '選擇 Select'], ['Back', '直播 LIVE']]);
-    var first = appTargets()[0];
+    footer(app, [['OK', T('選擇', 'Select')], ['Back', T('直播', 'LIVE')]]);
+    // Focus: the language just picked; else Sign in when signed out; else the current language.
+    var pick = app.querySelector('[data-lang="' + (focusLang || lang()) + '"]');
+    var signedOut = how === 'out' || how === 'unknown' || how === 'checking';
+    var first = (focusLang || !signedOut ? pick : appTargets()[0]) || appTargets()[0];
     if (first) { focusApp(first); }
     if (!how && !state.account && !state.accountAsked) {
       // ELTA's header may only say who you are on its front page.
@@ -130,25 +167,25 @@
     var app = makeApp('solid');
     topBar(app, 'account', -1);
     var form = el('div', 'etv-form');
-    form.appendChild(el('h1', '', '帳號 Account'));
-    form.appendChild(el('div', 'etv-acct etv-acct-out', '未登入  Not signed in'));
-    form.appendChild(el('p', '', '用你的 ELTA 帳號登入一次就好。Sign in once with your ELTA account.'));
+    form.appendChild(el('h1', '', T('登入 ELTA', 'Sign in to ELTA')));
+    form.appendChild(el('div', 'etv-acct etv-acct-out', T('未登入', 'Not signed in')));
+    form.appendChild(el('p', '', T('用你的 ELTA 帳號登入一次就好。', 'Sign in once with your ELTA account.')));
     var email = el('input');
     email.type = 'email';
     email.placeholder = 'Email';
     email.setAttribute('autocomplete', 'username');
     var pass = el('input');
     pass.type = 'password';
-    pass.placeholder = '密碼 Password';
+    pass.placeholder = T('密碼', 'Password');
     pass.setAttribute('autocomplete', 'current-password');
     form.appendChild(email);
     form.appendChild(pass);
     var msg = el('div', 'etv-msg', '');
-    form.appendChild(formButton('登入 Sign in', function () { submitSignin(email, pass, msg); }));
-    form.appendChild(formButton('改用 ELTA 原登入頁 Use ELTA\'s sign-in page', showPage, true));
+    form.appendChild(formButton(T('登入', 'Sign in'), function () { submitSignin(email, pass, msg); }));
+    form.appendChild(formButton(T('改用 ELTA 原登入頁', 'Use ELTA\'s sign-in page'), showPage, true));
     form.appendChild(msg);
     app.appendChild(form);
-    footer(app, [['OK', '輸入 Type'], ['Back', '直播 LIVE']]);
+    footer(app, [['OK', T('輸入', 'Type')], ['Back', T('直播', 'LIVE')]]);
     focusApp(email);
     // ELTA may draw its header after we start; if it then says signed in, show that instead.
     var looks = 0;
@@ -213,13 +250,13 @@
   }
 
   function submitSignin(email, pass, msg) {
-    if (!email.value || !pass.value) { msg.textContent = '請輸入 Email 和密碼  Enter your email and password'; return; }
+    if (!email.value || !pass.value) { msg.textContent = T('請輸入 Email 和密碼', 'Enter your email and password'); return; }
     var f = eltaLoginFields();
-    if (!f) { msg.textContent = '找不到 ELTA 的登入欄位，請改用原登入頁  Use ELTA\'s sign-in page'; return; }
+    if (!f) { msg.textContent = T('找不到 ELTA 的登入欄位，請改用原登入頁', 'Couldn\'t find ELTA\'s sign-in fields: use ELTA\'s sign-in page'); return; }
     setNativeValue(f.user, email.value);
     setNativeValue(f.pw, pass.value);
     pass.value = '';          // don't keep the password on our screen
-    msg.textContent = '登入中…  Signing in…';
+    msg.textContent = T('登入中…', 'Signing in…');
     if (f.submit) { f.submit.click(); }
     else if (f.form && f.form.requestSubmit) { f.form.requestSubmit(); }
     else if (f.form) { f.form.submit(); }
@@ -232,13 +269,13 @@
     var check = function () {
       if (state.mode !== 'signin' || !isLoginPage()) { return; }
       noteSignIn(document);
-      if (state.signedIn === true) { showAccount(); toast('已登入  Signed in'); return; }
+      if (state.signedIn === true) { showAccount(); toast(T('已登入', 'Signed in')); return; }
       checks++;
       var said = eltaMessage();
       if (said) {
-        msg.textContent = 'ELTA：' + said + '  (藍鍵看原網頁 Blue shows ELTA\'s page)';
+        msg.textContent = 'ELTA：' + said + T('  （也可以改用 ELTA 原登入頁）', '  (or use ELTA\'s sign-in page)');
       } else if (checks >= 5) {
-        msg.textContent = '還沒登入成功，請改用 ELTA 原登入頁  Not signed in yet: try ELTA\'s sign-in page';
+        msg.textContent = T('還沒登入成功，請改用 ELTA 原登入頁', 'Not signed in yet: try ELTA\'s sign-in page');
         return;
       }
       setTimeout(check, window.__etvTestShort ? 20 : 2000);
@@ -253,17 +290,17 @@
     var app = makeApp('solid');
     topBar(app, 'replays', -1);
     var form = el('div', 'etv-form');
-    form.appendChild(el('h1', '', '我的球隊 My team'));
-    form.appendChild(el('p', '', '輸入 ELTA 標題裡的隊名，例如「利物浦」。Type the team name as ELTA writes it.'));
+    form.appendChild(el('h1', '', T('我的球隊', 'My team')));
+    form.appendChild(el('p', '', T('輸入 ELTA 標題裡的隊名，例如「利物浦」。', 'Type the team name as ELTA writes it, for example 利物浦.')));
     var input = el('input');
     input.type = 'text';
-    input.placeholder = '隊名 Team';
+    input.placeholder = T('隊名', 'Team');
     input.value = store('team') || '';
     form.appendChild(input);
     var msg = el('div', 'etv-msg', '');
-    form.appendChild(formButton('儲存 Save', function () {
+    form.appendChild(formButton(T('儲存', 'Save'), function () {
       var t = trim(input.value);
-      if (!t) { msg.textContent = '請輸入隊名  Type a team name'; return; }
+      if (!t) { msg.textContent = T('請輸入隊名', 'Type a team name'); return; }
       store('team', t);
       if (state.rep) { state.rep.team = null; }
       state.r.row = R_TEAM; state.r.cols[R_TEAM] = 0;
@@ -271,7 +308,7 @@
       loadTeam(t, function (vids) { repData().team = vids; repaintReplays(); });
     }));
     if (store('team')) {
-      form.appendChild(formButton('移除球隊 Remove team', function () {
+      form.appendChild(formButton(T('移除球隊', 'Remove team'), function () {
         try { window.localStorage.removeItem('etv.team'); } catch (e) { /* ignore */ }
         if (state.rep) { state.rep.team = null; }
         showReplays(true);
@@ -279,7 +316,7 @@
     }
     form.appendChild(msg);
     app.appendChild(form);
-    footer(app, [['OK', '輸入 Type'], ['Back', '重播 Replays']]);
+    footer(app, [['OK', T('輸入', 'Type')], ['Back', T('重播', 'Replays')]]);
     focusApp(input);
   }
 
@@ -296,7 +333,7 @@
     if (app) { app.parentNode.removeChild(app); }
     state.app = null;
     document.documentElement.classList.remove('etv-on');
-    var b = el('div', '', 'ELTA 原網頁 · Back 回到 myELTA');
+    var b = el('div', '', T('ELTA 原網頁 · Back 回到 myELTA', 'ELTA\'s page · Back returns to myELTA'));
     b.id = 'etv-badge';
     document.body.appendChild(b);
     state.focused = null;
@@ -394,13 +431,14 @@
     var vod = state.mode === 'vod';
     if (code === K.ENTER) {
       if (!state.playing && state.needsOk) { var v0 = mainVideo(); if (v0) { tryPlay(v0); } }
-      else if (vod) { togglePlay(); }
+      else if (vod) { vodKey(code); }   // confirms a seek, or pauses / plays and shows the bar
       else { openDock(); }
       return true;
     }
     if (code === K.PLAYPAUSE) { togglePlay(); return true; }
     if (code === K.PLAY) { var v1 = mainVideo(); if (v1) { tryPlay(v1); } showInfo(); return true; }
     if (code === K.PAUSE) { var v2 = mainVideo(); if (v2) { v2.pause(); } showInfo(); return true; }
+    if (vod && code === K.RED) { openSound(); return true; }   // Red: sound (Chinese / English, 原音 ...)
     if (vod && vodKey(code)) { return true; }
     if (code === K.RW) { seekNow(-10); return true; }
     if (code === K.FF) { seekNow(30); return true; }
@@ -411,6 +449,7 @@
     // Live: Left / Right change channel, Up / Down (or Red, or OK) open the guide dock.
     if (code === K.LEFT) { zap(-1); return true; }
     if (code === K.RIGHT) { zap(1); return true; }
+    if (code === K.RED && hasSound()) { openSound(); return true; }   // Red is sound only when there's a choice
     if (code === K.UP || code === K.DOWN || code === K.RED) { openDock(); return true; }
     if (code === K.BACK || code === K.ESC || code === K.STOP) { go(HOME_PATH); return true; }
     return true;
@@ -445,6 +484,7 @@
       if (state.panel.kind === 'dock') { return dockKey(code); }
       if (state.panel.kind === 'catchup') { return catchupKey(code); }
       if (state.panel.kind === 'versions') { return versionsKey(code); }
+      if (state.panel.kind === 'sound') { return soundKey(code); }
     }
 
     // Keys that work on every one of our screens
@@ -457,7 +497,7 @@
       if (last && last.path && last.path !== playPathOf(path())) {
         playChannel(findChannel(last.path) || { path: last.path, name: last.name, num: '' });
       } else if (state.mode === 'player') { showInfo(); }
-      else { toast('還沒有看過的頻道  Nothing watched yet'); }
+      else { toast(T('還沒有看過的頻道', 'Nothing watched yet')); }
       return true;
     }
     if (code === K.YELLOW) {
@@ -471,7 +511,7 @@
     var onTiles = appTargets().length > 0;
     if ((state.mode === 'player' || state.mode === 'vod') && !onTiles) { return playerKey(code); }
     if (state.mode === 'home') {
-      if (code === K.BACK || code === K.ESC) { toast('按遙控器的 Exit 離開  Press Exit to leave'); return true; }
+      if (code === K.BACK || code === K.ESC) { toast(T('按遙控器的 Exit 離開', 'Press Exit to leave')); return true; }
       homeKey(code);
       return true;
     }

@@ -268,6 +268,41 @@
     return img;
   }
 
+  // Two lines for a card: "[crest] home" over "[crest] away", so long names never push a crest
+  // out of the card. Plain text when not a match.
+  // Big match titles: one line when both names fit, else home over away (crest first), like the cards.
+  // Width is guessed from the names (CJK = 1em, Latin = ~0.55em, crests and "vs" = 5.5em),
+  // then checked against the real layout where the TV has one.
+  function nameEm(s) {
+    var w = 0;
+    for (var i = 0; i < s.length; i++) { w += s.charCodeAt(i) >= 0x2E80 ? 1 : 0.55; }
+    return w;
+  }
+  function fitTitle(holder, p, maxEm, twoOn) {
+    var two = !!p.home && nameEm(p.home) + nameEm(p.away) + 5.5 > maxEm;
+    holder.appendChild(two ? teamsNode(p) : matchNode(p));
+    if (two) { (twoOn || holder).className += ' etv-two'; }
+    return function check() {
+      if (two || !p.home || !holder.clientWidth || holder.scrollWidth <= holder.clientWidth + 2) { return; }
+      holder.innerHTML = '';
+      holder.appendChild(teamsNode(p));
+      (twoOn || holder).className += ' etv-two';
+      two = true;
+    };
+  }
+
+  function teamsNode(p) {
+    if (!p.home) { var t = el('span'); t.textContent = p.title; return t; }
+    var box = el('div', 'etv-teams');
+    [p.home, p.away].forEach(function (name) {
+      var row = el('div', 'etv-team');
+      row.appendChild(crest(name) || el('span', 'etv-nocrest'));
+      row.appendChild(el('span', 'etv-tname', name));
+      box.appendChild(row);
+    });
+    return box;
+  }
+
   // "[crest] 曼聯 vs 桑德蘭 [crest]" as page elements; plain text when not a match.
   function matchNode(p) {
     var span = el('span');

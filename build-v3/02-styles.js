@@ -3,9 +3,19 @@
 
   function addStyles() {
     if (document.getElementById('etv-style')) { return; }
-    var FONT = 'https://cdn.jsdelivr.net/npm/@fontsource/barlow-condensed@5/files/barlow-condensed-latin-800-normal.woff2';
+    // Fonts (3.0.5, William's pick): Saira Condensed medium for Latin letters and numbers, Noto Sans TC
+    // regular and medium for Chinese. Nothing heavier than medium. The browser downloads only the
+    // pieces of Noto Sans TC that the screen uses (each piece covers a set of characters).
+    var FONTS = 'https://cdn.jsdelivr.net/npm/@fontsource/';
+    [FONTS + 'saira-condensed@6.0.1/500.css', FONTS + 'noto-sans-tc@6.0.1/400.css', FONTS + 'noto-sans-tc@6.0.1/500.css'].forEach(function (href) {
+      if (document.querySelector('link[href="' + href + '"]')) { return; }
+      var l = document.createElement('link');
+      l.rel = 'stylesheet';
+      l.href = href;
+      (document.head || document.documentElement).appendChild(l);
+    });
+    var FAMILY = '"Saira Condensed","Noto Sans TC","SamsungOne","Samsung One",sans-serif';
     var css = [
-      '@font-face{font-family:"EtvNum";font-weight:800;src:url(' + FONT + ') format("woff2");}',
       // Hide ELTA's page. Only our screens and the playing video are visible.
       'html.etv-on,html.etv-on body{background:#000 !important;overflow:hidden !important;}',
       'html.etv-on body *{visibility:hidden !important;}',
@@ -16,18 +26,19 @@
       'z-index:2147483640 !important;background:#000 !important;object-fit:contain !important;}',
 
       '#etv-app{position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:2147483645;overflow:hidden;',
-      'font-family:"Noto Sans TC","SamsungOne","Samsung One",sans-serif;color:#fff;}',
+      'font-family:' + FAMILY + ';font-weight:400;color:#fff;font-synthesis:none;}',
       '#etv-app *{box-sizing:border-box;}',
+      '#etv-app b,#etv-app strong,#etv-app h1,#etv-app h2,#etv-app h3,#etv-app th{font-weight:500;}',
       '#etv-app.etv-solid{background:#000;}',
       '#etv-app.etv-clear{background:transparent;pointer-events:none;}',
-      '.etv-n{font-family:"EtvNum","Roboto Condensed","Arial Narrow",sans-serif;font-weight:800;letter-spacing:0;}',
+      '.etv-n{font-family:' + FAMILY + ';font-weight:500;letter-spacing:0;}',
       '.etv-grey{color:#8a8a8a;}',
       '.etv-crest{display:inline-block;height:1.05em;width:auto;max-width:1.5em;vertical-align:-0.18em;margin:0 .3em;object-fit:contain;}',
 
       // Top bar
       '.etv-top{position:absolute;left:120px;right:120px;top:52px;height:70px;display:flex;align-items:center;z-index:5;}',
-      '.etv-brand{font-family:"EtvNum",sans-serif;font-size:40px;font-weight:800;letter-spacing:1px;margin-right:110px;}',
-      '.etv-brand b{color:' + VOLT + ';}',
+      '.etv-brand{font-family:' + FAMILY + ';font-size:40px;font-weight:500;letter-spacing:1px;margin-right:110px;}',
+      '.etv-brand{height:54px;line-height:0;} .etv-brand svg{height:54px;width:148px;display:block;}',
       '.etv-tab{font-size:28px;font-weight:500;color:#8a8a8a;margin-right:56px;padding:8px 0;border-bottom:5px solid transparent;}',
       '.etv-tab.etv-cur{color:#fff;font-weight:700;border-bottom-color:' + VOLT + ';}',
       '.etv-tab.etv-focus{color:#000;background:' + VOLT + ';border-radius:12px;padding:8px 18px;margin-left:-18px;margin-right:38px;border-bottom-color:transparent;}',
@@ -94,6 +105,13 @@
       'repeating-linear-gradient(100deg,#0c0f0d 0,#0c0f0d 60px,#111612 60px,#111612 120px);}',
       '.etv-hero:after{content:"";position:absolute;left:0;right:0;top:0;bottom:0;',
       'background:linear-gradient(90deg,#000 0%,rgba(0,0,0,.85) 35%,rgba(0,0,0,0) 70%),linear-gradient(180deg,rgba(0,0,0,0) 40%,#000 100%);}',
+      '.etv-hero{opacity:.45;}',
+      // Giant crests behind the Replays rows (images ELTA's own pages show)
+      '.etv-crestbg{position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;z-index:1;pointer-events:none;',
+      'background:radial-gradient(ellipse 40% 35% at 50% 40%,rgba(198,255,0,.07),rgba(0,0,0,0) 100%);}',
+      '.etv-bigcrest{position:absolute;top:150px;width:900px;height:900px;object-fit:contain;opacity:.2;filter:blur(3px);}',
+      '.etv-bigl{left:-260px;}',
+      '.etv-bigr{right:-260px;}',
       '.etv-herotext{position:absolute;left:120px;top:190px;right:120px;z-index:2;}',
       '.etv-herotext .etv-title{font-size:90px;font-weight:900;line-height:1.15;margin:14px 0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:1300px;}',
       '.etv-herotext .etv-meta{font-size:30px;color:#bebebe;}',
@@ -118,6 +136,21 @@
       '.etv-card .etv-top1{position:absolute;left:24px;top:14px;font-size:56px;line-height:60px;z-index:1;}',
       '.etv-card .etv-badge2{position:absolute;right:24px;top:24px;font-size:20px;font-weight:700;letter-spacing:1.5px;color:' + VOLT + ';z-index:1;}',
       '.etv-card .etv-big{position:absolute;left:24px;right:24px;bottom:50px;font-size:30px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:1;}',
+      // Match cards: home team over away team, each line starting with its crest
+      '.etv-card .etv-big.etv-two{bottom:48px;white-space:normal;overflow:visible;font-size:28px;}',
+      '.etv-team{display:flex;align-items:center;height:36px;}',
+      '.etv-team .etv-crest{width:30px;height:30px;max-width:none;margin:0 12px 0 0;vertical-align:middle;flex:none;}',
+      '.etv-team .etv-nocrest{display:inline-block;width:30px;height:30px;margin-right:12px;flex:none;}',
+      '.etv-team .etv-tname{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      // Long team names in the big titles: home over away, each line starting with its crest
+      '.etv-title.etv-two .etv-team,.etv-two > .etv-title .etv-team{height:1.15em;}',
+      '.etv-title .etv-team .etv-crest{width:1em;height:1em;margin:0 .3em 0 0;}',
+      '.etv-title .etv-team .etv-nocrest{width:1em;height:1em;margin-right:.3em;}',
+      '.etv-herotext .etv-title.etv-two{font-size:60px;line-height:1.15;white-space:normal;}',
+      '.etv-feature.etv-two .etv-title{top:76px;font-size:54px;line-height:1.15;white-space:normal;}',
+      '.etv-feature.etv-two .etv-meta{top:214px;}',
+      '.etv-feature.etv-two .etv-prog{top:258px;}',
+      '.etv-feature.etv-two .etv-livel{top:246px;}',
       '.etv-card .etv-sub{position:absolute;left:24px;right:24px;bottom:16px;font-size:22px;color:#bebebe;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:1;}',
       '.etv-card.etv-plain{background:#141414;border:1.5px solid #343434;}',
       '.etv-card.etv-plain:after{display:none;}',
@@ -151,6 +184,15 @@
       '.etv-list .etv-item i{position:absolute;left:40px;top:10px;font-style:normal;font-size:40px;color:#8a8a8a;}',
       '.etv-list .etv-item.etv-focus{background:' + VOLT + ';color:#000;}',
       '.etv-list .etv-item.etv-focus i{color:#000;}',
+      '.etv-settings h2{font-size:24px;letter-spacing:3px;color:' + VOLT + ';margin:34px 0 12px;font-weight:500;}',
+      '.etv-langs{display:flex;}',
+      '.etv-langs .etv-btn{flex:1;}',
+      '.etv-langs .etv-btn + .etv-btn{margin-left:18px;}',
+      '.etv-langs .etv-btn.etv-ghost{height:84px;border:2px solid #343434;font-size:30px;color:#e6e6e6;}',
+      '.etv-settings p.etv-note{font-size:22px;color:#8a8a8a;margin-top:14px;}',
+      '.etv-sound .etv-item small{display:block;font-size:20px;color:#8a8a8a;margin-top:2px;}',
+      '.etv-sound .etv-item.etv-focus small{color:#2e3a00;}',
+      '.etv-sound .etv-item.etv-on:not(.etv-focus) i{color:' + VOLT + ';}',
       '.etv-list .etv-empty{font-size:26px;color:#8a8a8a;margin:20px 40px;white-space:normal;}',
       // Seek bar in replays (along the bottom, like a streaming app)
       '.etv-seek{position:absolute;left:0;right:0;bottom:0;padding:120px 90px 44px;',
@@ -166,7 +208,12 @@
       'box-shadow:0 0 24px rgba(198,255,0,.7);}',
       '.etv-seekt{position:absolute;bottom:42px;left:50%;transform:translateX(-50%);font-size:44px;color:#fff;white-space:nowrap;}',
       '.etv-seekd{font-size:32px;color:#bebebe;margin-left:34px;}',
-      '.etv-seekhint{font-size:22px;color:#8a8a8a;margin-top:26px;}',
+      '.etv-seekhint{font-size:22px;color:#8a8a8a;}',
+      '.etv-seekfoot{display:flex;align-items:center;justify-content:space-between;margin-top:22px;}',
+      '.etv-sbtn{display:inline-block;font-size:26px;font-weight:500;height:52px;line-height:52px;padding:0 28px;border-radius:26px;background:rgba(255,255,255,.14);color:#fff;margin-left:14px;}',
+      '.etv-sbtn.etv-dis{color:#6a6a6a;background:rgba(255,255,255,.06);}',
+      '.etv-sbtn.etv-focus{background:' + VOLT + ';color:#000;box-shadow:0 0 30px rgba(198,255,0,.35);}',
+      '.etv-dock .etv-dockbtns{margin-right:40px;}',
       '.etv-digits{position:absolute;top:50px;right:80px;font-size:96px;color:#000;background:' + VOLT + ';padding:0 30px;border-radius:16px;}',
 
       // Forms (sign in, team)
@@ -201,7 +248,10 @@
       '.etv-pagefocus{outline:5px solid ' + VOLT + ' !important;outline-offset:3px !important;}',
       '#etv-badge{position:fixed;right:30px;top:30px;z-index:2147483647;background:' + VOLT + ';color:#000;',
       'font:700 24px sans-serif;padding:8px 18px;border-radius:10px;}'
-    ].join('');
+    ].join('')
+      // No bold anywhere in the app: every heavier weight becomes medium.
+      .replace(/font-weight:(600|700|800|900)/g, 'font-weight:500')
+      .replace(/font:(600|700|800|900) (\d+px(?:\/[\d.]+)?) sans-serif/g, 'font:500 $2 ' + FAMILY);
     var s = document.createElement('style');
     s.id = 'etv-style';
     s.appendChild(document.createTextNode(css));

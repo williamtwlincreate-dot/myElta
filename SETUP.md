@@ -1,4 +1,4 @@
-# myELTA 3.0.3 (Samsung TV, TizenBrew module)
+# myELTA 3.0.5 (Samsung TV, TizenBrew module)
 
 > myELTA is an unofficial personal viewer. It is not made by or affiliated with
 > ELTA (愛爾達), uses no ELTA logos, and needs your own ELTA subscription.
@@ -17,16 +17,22 @@ completely**. You only see myELTA's own screens, built for the remote:
 - **Player:** the video full screen. Left / Right change channel; Up / Down
   (or OK, or Red) open a guide dock at the bottom; Yellow opens catch-up for
   the channel you're on.
-- **帳號 Account:** shows 已登入 Signed in (and the account's email or name when
-  ELTA's page shows it). When you're signed out it shows a simple Email +
-  Password screen that fills in ELTA's own sign-in form behind the scenes.
+- **設定 Settings:** your ELTA account (已登入 and the account's email or name when
+  ELTA's page shows it, with 登出 Sign out; or 未登入 with 登入 Sign in, which opens a
+  simple Email + Password screen that fills in ELTA's own sign-in form), and the app
+  language: 繁體中文 (default) or English. The language changes myELTA's own words only;
+  match titles and team names stay as ELTA writes them. It's kept on the TV.
+- **Audio (Red in the player):** lists the sound choices when there's more than one: the
+  stream's own commentary tracks (中文 / English) and, on a replay, ELTA's other sound
+  versions of that match (主播, 原音, 雙語 …). Picking another version opens it at the
+  same minute. With only one sound, Red says so (live: Red still opens the guide dock).
 
 There are no live scores (your choice). The video itself is ELTA's own player,
 because playback and copy protection have to stay ELTA's.
 
 ## Files
 
-- `package.json`: the module description TizenBrew reads (version 3.0.3).
+- `package.json`: the module description TizenBrew reads (version 3.0.5).
 - `dist/userScript.js`: the whole app (plain ES5). It's built by joining the
   files in `build-v3/` in order: `cat build-v3/0*.js > dist/userScript.js`.
 - `tests/remote-keys.test.js`: desktop tests of every screen and key against
@@ -76,26 +82,33 @@ Your module name is then `gh/<your-github-user>/myELTA@3.0.0`.
 1. Open TizenBrew, open its Module Manager and add a module.
 2. Type `gh/<your-github-user>/myELTA@3.0.0`.
 3. Open myELTA from TizenBrew's list.
-4. Sign in once: Up to the tabs, pick 帳號 Account, press OK on Email to type
+4. Sign in once: Up to the tabs, pick 設定 Settings, press 登入 Sign in, then OK on Email to type
    with the TV keyboard, then Password, then Sign in. The TV counts as one of
    ELTA's 4 devices. If it doesn't sign in, pick "Use ELTA's sign-in page" for
    that one time (Back returns to myELTA).
 
 ## Remote control
 
+Everything works with the slim SolarCell remote: arrows, OK, Back, play/pause and CH up / down.
+The colour keys and number keys (on its 123 on-screen pad) are optional shortcuts.
+
+- **Audio:** in a replay, ▲ shows the bar, ▼ goes to its 聲音 Audio button, OK opens the menu. Live: OK opens
+  the guide dock, ▲ from the top channel reaches its buttons: 聲音 Audio, 回看 Catch-up, 上一台 Previous.
+- **ELTA's own page** (for the rare fix): Settings, the error screen and the sign-in form each have a button.
+
 | Key | 直播 LIVE | Replays | Watching live | Watching a replay |
 |---|---|---|---|---|
-| Arrows | Up / Down: channel. Left / Right: now / next. Up past the top: the big match, then the tabs | Up / Down: rows. Left / Right: browse a row. On the league row, Left / Right switches league | Left / Right: change channel. Up / Down: open the guide dock and move through it (OK switches, Back closes) | Left / Right: move the bar's thumb (10 s steps, faster the longer you press); it jumps when you stop, or press OK. Up / Down: ±5 min |
+| Arrows | Up / Down: channel. Left / Right: now / next. Up past the top: the big match, then the tabs | Up / Down: rows. Left / Right: browse a row. On the league row, Left / Right switches league | Left / Right: change channel. Up / Down: open the guide dock and move through it (OK switches, Back closes) | Left / Right: move the bar's thumb (10 s steps, faster the longer you press); it jumps when you stop, or press OK. Up: hide the bar (or show it). Down: with the bar up, its Audio button; otherwise nothing |
 | OK | Watch (on "next" it tells you the start time) | Play (a match with versions shows the Versions list) | Open the guide dock | Pause / play (or confirm the bar) |
 | Rewind / FF | | | Back 10 s / forward 30 s | Same as Left / Right |
 | Number keys | Go to that channel (1 = 體育1台, two digits for 10+) | Same | Same | Jump to that minute (6 7 = 67:00) |
 | CH up / down | Previous / next channel | Same | Same | Same |
-| Back | (Press Exit to leave) | 直播 LIVE | 直播 LIVE | Replays |
+| Back | (Press Exit to leave) | 直播 LIVE | 直播 LIVE | Hides the seek bar if it's up, otherwise Replays |
 | Play / Pause | | | Pause or resume | Pause or resume |
-| Green | Last channel | Last channel | The channel before | Last channel |
-| Yellow | Replays | 直播 LIVE | Catch-up for this channel (last 2 days; Left / Right changes day) | 直播 LIVE |
-| Red | Top of the guide | Full matches row | Guide dock (handy if OK reads as a hold) | |
-| Blue | ELTA's own page, only to fix a problem (Back returns) | Same | Same | Same |
+| Green (optional) | Last channel | Last channel | The channel before (also 上一台 in the dock) | Last channel |
+| Yellow (optional) | Replays | 直播 LIVE | Catch-up for this channel (also 回看 in the dock; Left / Right changes day) | 直播 LIVE |
+| Red (optional) | Top of the guide | Full matches row | Guide dock (handy if OK reads as a hold); Audio when the channel has more than one sound | Audio: commentary tracks and sound versions |
+| Blue (optional) | ELTA's own page, only to fix a problem (also in Settings; Back returns) | Same | Same | Same |
 
 Catch-up works on 體育1–4台 and 體育MAX1–10台 only (that's what your plan
 covers). In Replays, the Catch-up row opens the channel straight into its
@@ -108,25 +121,35 @@ team's replays each time Replays opens.
 Seeking in a replay: a bar along the bottom shows where you are, the total time and a
 volt thumb. Left / Right move the thumb (each press goes further: 10 s, then 30 s, then
 1 min, then 3 min). The video jumps when you stop pressing, or straight away with OK.
-The bar fades a few seconds later, and stays up while paused.
+The bar fades a few seconds later, and stays up while paused. Up or Back hides it at once
+(a move you haven't confirmed is dropped); Up shows it again.
 
 Team crests: myELTA shows each team's crest beside its name when ELTA's own football
 pages show one (its 戰績表 standings and 轉播表 schedule). It reads them once a day.
 Teams ELTA shows no crest for stay text only.
+In Replays the focused match's two crests also fill the background, huge and faded,
+and change as you move.
 
-Typing (Account sign-in, My team): press OK on a field to open the TV keyboard. While it's
+Typing (sign-in, My team): press OK on a field to open the TV keyboard. While it's
 open every key belongs to the keyboard. Press its Done (完成) to move to the next
 field, or Back to just close it.
 
 ## Updating
 
-From 3.0.1 (or 3.0.2) to 3.0.3: replace `package.json`, `dist/userScript.js`, the
+From 3.0.3 or 3.0.4 to 3.0.5 (same steps for any version): replace `package.json`, `dist/userScript.js`, the
 `build-v3/` files, `tests/` and this guide, commit, then
-`git tag 3.0.3 && git push && git push origin 3.0.3`, and change the module in TizenBrew to
-`gh/williamtwlincreate-dot/myElta@3.0.3`. Set it as auto-launch again afterwards
+`git tag 3.0.5 && git push && git push origin 3.0.5`, and change the module in TizenBrew to
+`gh/williamtwlincreate-dot/myElta@3.0.5`. Set it as auto-launch again afterwards
 (gear > 自動啟動設定).
 
-3.0.3 adds: the 帳號 Account tab (replaces 登入 Sign in), plus everything in 3.0.2
+3.0.5 changes the font (Saira Condensed medium with Noto Sans TC for Chinese, nothing bold),
+draws the header logo from the app icon, stacks home over away on match cards (and in the big
+titles when names are long), replaces the 帳號 Account tab with 設定 Settings (account and
+language: 繁體中文 or English), and adds the Audio menu on Red in the player.
+
+3.0.4 added the giant crests background in Replays (the focused match's two crests, huge and faded at each side) and changes the replay seek bar keys: Up and Back hide the bar (Up shows it again), Down does nothing, and OK during a move jumps there at once.
+
+3.0.3 added: the 帳號 Account tab (replaces 登入 Sign in), plus everything in 3.0.2
 (replay seek bar and minute jumps, team crests).
 
 

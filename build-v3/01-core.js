@@ -1,16 +1,21 @@
 /*
- * myELTA 3.0.3 (TizenBrew site module for Samsung Tizen TVs)
+ * myELTA 3.0.5 (TizenBrew site module for Samsung Tizen TVs)
  * Unofficial personal viewer. Not made by or affiliated with ELTA.
  *
  * Injected into https://eltaott.tv/ on every page load. It hides ELTA's own
  * website and draws its own TV screens on top:
  *   - Guide: tonight's featured match, then a timeline of channels (now / next).
- *   - Replays: full matches per league, highlights, 2-day catch-up and My team.
+ *   - Replays: full matches per league, highlights, 2-day catch-up and My team,
+ *     over the focused match's two crests, huge and faded (giant crests background).
  *     Sections are read from ELTA each time, so new leagues and cups show up.
  *   - Player: ELTA's video full screen with this module's own overlays.
- *   - Account: shows that you're signed in (and as whom, when ELTA's page says),
+ *   - Settings: your ELTA account (signed in or not, sign in / out) and the app language,
+ *     繁體中文 or English (match names stay as ELTA writes them). Red in the player: audio.
+ *   - Account (in Settings): shows that you're signed in (and as whom, when ELTA's page says),
  *     or the module's own sign-in form, which fills in ELTA's sign-in form.
- * Blue shows ELTA's real page for the rare fix only it can do (Back returns).
+ * Everything works with the slim SolarCell remote (arrows, OK, Back, play/pause, CH); the
+ * colour keys are optional shortcuts. ELTA's real page (for the rare fix only it can do)
+ * is in Settings, on the error screen and on the sign-in form; Blue also opens it.
  *
  * Written in ES5 so it runs on older Tizen web engines.
  */
@@ -18,7 +23,7 @@
   'use strict';
   if (window.__eltaTv) { return; }
   try { if (window.self !== window.top) { return; } } catch (e) { return; } // top page only
-  window.__eltaTv = { version: '3.0.3' };
+  window.__eltaTv = { version: '3.0.5' };
 
   var K = {
     LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
@@ -130,10 +135,18 @@
   function clock(t) { var d = new Date(t || now()); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
   function dateLine() {
     var d = new Date(now());
+    if (lang() === 'zh') {
+      return (d.getMonth() + 1) + '月' + d.getDate() + '日 週' + '日一二三四五六'.charAt(d.getDay());
+    }
     var wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
     var mo = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()];
     return wd + ' ' + d.getDate() + ' ' + mo;
   }
+
+  // App language, set in Settings and kept on the TV: 'zh' (繁體中文, the default) or 'en'.
+  // Only myELTA's own words change; match titles and team names stay as ELTA writes them.
+  function lang() { return store('lang') === 'en' ? 'en' : 'zh'; }
+  function T(zh, en) { return lang() === 'en' ? en : zh; }
 
   // "21:30" today, near now: a time more than 12 hours ahead is taken as yesterday's.
   function timeToday(hhmm) {

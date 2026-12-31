@@ -1,7 +1,7 @@
 {
   "name": "elta-tv-tizen",
   "appName": "myELTA",
-  "version": "3.0.3",
+  "version": "3.0.5",
   "description": "myELTA: an unofficial personal viewer for ELTA.TV (愛爾達電視) on Samsung Tizen TVs, with its own guide, replays and player screens built for the remote. Not made by or affiliated with ELTA; uses no ELTA logos; needs your own ELTA subscription.",
   "packageType": "mods",
   "websiteURL": "https://eltaott.tv/channel/",
