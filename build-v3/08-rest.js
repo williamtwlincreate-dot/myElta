@@ -97,6 +97,13 @@
     return null;
   }
 
+  // The myELTA app (1.0.2 and later) sets window.__myELTA_APP__ before this module runs;
+  // without it the module was opened by TizenBrew itself.
+  function versionLine() {
+    var a = window.__myELTA_APP__;
+    return (a && a.version ? 'App ' + a.version : 'TizenBrew') + ' · myELTA ' + window.__eltaTv.version;
+  }
+
   // Settings: the ELTA account (signed in or not, sign in / out) and the app's language.
   function showAccount(how, focusLang) {
     state.mode = 'account';
@@ -142,6 +149,8 @@
     form.appendChild(langRow);
     form.appendChild(el('p', 'etv-note', T('只改 myELTA 自己的字；比賽和隊名照 ELTA 原樣。', 'Changes myELTA\'s own words; match and team names stay as ELTA writes them.')));
     form.appendChild(formButton(T('ELTA 原網頁（修問題用，Back 回來）', 'ELTA\'s own page (for fixes; Back returns)'), showPage, true));
+    // 3.0.6: which app shell and which module are running, e.g. "App 1.0.2 · myELTA 3.0.6".
+    form.appendChild(el('p', 'etv-note etv-ver', versionLine()));
     app.appendChild(form);
     footer(app, [['OK', T('選擇', 'Select')], ['Back', T('直播', 'LIVE')]]);
     // Focus: the language just picked; else Sign in when signed out; else the current language.

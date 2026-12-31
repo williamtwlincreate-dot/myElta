@@ -227,7 +227,7 @@ const chStore = JSON.stringify({ at: NOW, list: CH.map(([path, name]) => ({ path
     const site = { '/': '<header><a href="/member/login">登入</a></header>' };
     const w = page('https://eltaott.tv/channel/#replays', '<header><a href="/member/login">登入</a></header>' + channelPage, { site }); await ready(w); await sleep(80);
     ok(/請先登入/.test(txt($(w, '.etv-herotext'))) && /設定/.test(txt($(w, '.etv-herotext'))), 'signed out: Replays asks to sign in instead of "couldn\'t load"');
-    ok(/3\.0\.5 · vip/.test(txt($(w, '.etv-why'))), 'shows which step failed: ' + txt($(w, '.etv-why')));
+    ok(/3\.0\.6 · vip/.test(txt($(w, '.etv-why'))), 'shows which step failed: ' + txt($(w, '.etv-why')));
   }
 
   // ---------- Live player and the OK guide ----------

@@ -1,5 +1,5 @@
 /*
- * myELTA 3.0.5 (TizenBrew site module for Samsung Tizen TVs)
+ * myELTA 3.0.6 (TizenBrew site module for Samsung Tizen TVs)
  * Unofficial personal viewer. Not made by or affiliated with ELTA.
  *
  * Injected into https://eltaott.tv/ on every page load. It hides ELTA's own
@@ -23,7 +23,7 @@
   'use strict';
   if (window.__eltaTv) { return; }
   try { if (window.self !== window.top) { return; } } catch (e) { return; } // top page only
-  window.__eltaTv = { version: '3.0.5' };
+  window.__eltaTv = { version: '3.0.6' };
 
   var K = {
     LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
