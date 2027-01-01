@@ -227,7 +227,7 @@ const chStore = JSON.stringify({ at: NOW, list: CH.map(([path, name]) => ({ path
     const site = { '/': '<header><a href="/member/login">登入</a></header>' };
     const w = page('https://eltaott.tv/channel/#replays', '<header><a href="/member/login">登入</a></header>' + channelPage, { site }); await ready(w); await sleep(80);
     ok(/請先登入/.test(txt($(w, '.etv-herotext'))) && /設定/.test(txt($(w, '.etv-herotext'))), 'signed out: Replays asks to sign in instead of "couldn\'t load"');
-    ok(/3\.0\.6 · vip/.test(txt($(w, '.etv-why'))), 'shows which step failed: ' + txt($(w, '.etv-why')));
+    ok(/3\.0\.7 · vip/.test(txt($(w, '.etv-why'))), 'shows which step failed: ' + txt($(w, '.etv-why')));
   }
 
   // ---------- Live player and the OK guide ----------
@@ -560,6 +560,62 @@ const chStore = JSON.stringify({ at: NOW, list: CH.map(([path, name]) => ({ path
     key(lv, K.R); key(lv, K.OK); ok($(lv, '.etv-list') && /回看/.test(txt($(lv, '.etv-list h2'))), 'Right, OK: catch-up without Yellow');
     key(lv, K.BACK); key(lv, K.OK); key(lv, K.U); key(lv, K.U); key(lv, K.R); key(lv, K.R); key(lv, K.OK);
     ok(lv.navs.pop() === '/channel/play/101/1', '上一台 goes to the previous channel without Green');
+  }
+
+  {
+    console.log('# device limit: remove a device from the TV (3.0.7)');
+    const rowsHtml = () => `<table id="devs">
+      <tr><td>Linux Chrome</td><td>2026-11-21 10:02:11</td><td><button class="rm" data-i="0">移除</button></td></tr>
+      <tr><td>Mac OS X Chrome</td><td>2026-12-26 21:40:05</td><td><button class="rm" data-i="1">移除</button></td></tr>
+      <tr><td>iOS Safari</td><td>2026-12-28 08:17:23</td><td><button class="rm" data-i="2">移除</button></td></tr>
+      <tr><td>Linux Chrome</td><td>2026-12-30 14:31:50</td><td><button class="rm" data-i="3">移除</button></td></tr></table>`;
+    const w = page('https://eltaott.tv/member/switch_device_list', '<header><a href="/member/login">登入</a></header>' + rowsHtml(), { storage: { 'etv.channels': chStore } });
+    const d = w.document;
+    d.querySelectorAll('button.rm').forEach(b => b.addEventListener('click', () => { w.removed = b.closest('tr').children[0].textContent + ' ' + b.closest('tr').children[1].textContent; b.closest('tr').remove(); }));
+    await ready(w);
+    ok(w.__eltaTv.state.mode === 'devices', 'ELTA\'s device-limit page opens myELTA\'s device list');
+    const btns = $$(w, '.etv-devbtn').map(txt);
+    ok(btns.length === 4 && /iOS Safari/.test(btns[2]) && /2026-12-28 08:17:23/.test(btns[2]), 'lists the 4 devices with their sign-in times: ' + btns.join(' | '));
+    ok(/裝置數已滿/.test(txt($(w, '.etv-form p'))), 'says the device limit is full and to pick one');
+    key(w, K.D); key(w, K.D);
+    ok(/iOS Safari/.test(txt($(w, '#etv-app .etv-btn.etv-focus'))), 'arrows move to iOS Safari');
+    key(w, K.OK);
+    ok(!w.removed && /再按一次 OK 移除/.test(txt($(w, '#etv-app .etv-btn.etv-focus'))), 'first OK only asks to press again');
+    key(w, K.U); key(w, K.D);
+    key(w, K.OK); await sleep(80);
+    ok(w.removed === 'iOS Safari 2026-12-28 08:17:23', 'second OK presses ELTA\'s own remove button for that device: ' + w.removed);
+    ok(/已移除/.test(toastText(w) || '') && $$(w, '.etv-devbtn').length === 3, 'then says it\'s removed and shows the 3 left');
+    key(w, K.BACK); ok(w.navs.pop() === '/channel/', 'Back goes to LIVE');
+  }
+  {
+    const html = `<ul><li>Samsung TV App 2026-12-31 22:10 <a href="javascript:void(0)" class="rm">登出</a></li>
+      <li>iPhone Safari 2026-12-29 09:00 <a href="javascript:void(0)" class="rm">登出</a></li></ul>
+      <div id="modal" style="display:none" role="dialog"><p>確定要將此裝置登出嗎？</p><button id="yes">確定</button><button>取消</button></div>`;
+    const w = page('https://eltaott.tv/member/devices_manage', '<header><a href="/member/logout">登出</a></header>' + html, { storage: { 'etv.channels': chStore } });
+    const d = w.document; let picked = null;
+    d.querySelectorAll('a.rm').forEach(a => a.addEventListener('click', () => { picked = a.closest('li'); d.getElementById('modal').style.display = 'block'; }));
+    d.getElementById('yes').addEventListener('click', () => { w.removed = picked.textContent.trim().split(' 20')[0]; picked.remove(); d.getElementById('modal').style.display = 'none'; });
+    await ready(w);
+    ok($$(w, '.etv-devbtn').length === 2 && /這些裝置/.test(txt($(w, '.etv-form p'))), 'member-centre list: both devices, manage wording');
+    key(w, K.D); key(w, K.OK); key(w, K.OK); await sleep(80);
+    ok(!w.removed && /ELTA 問你/.test(txt($(w, '.etv-form h1'))) && /確定要將此裝置登出/.test(txt($(w, '.etv-form p'))), 'ELTA\'s own confirm box is shown in myELTA with ELTA\'s words');
+    key(w, K.OK); await sleep(80);
+    ok(w.removed === 'iPhone Safari' && $$(w, '.etv-devbtn').length === 1, 'OK on 確定移除 confirms in ELTA, the device is gone: ' + w.removed);
+  }
+  {
+    const w = page('https://eltaott.tv/member/switch_device_list', '<div>請稍後</div>', { storage: { 'etv.channels': chStore } });
+    await ready(w); await sleep(300);
+    ok(/看不懂/.test(txt($(w, '.etv-acct'))) && /ELTA 原網頁/.test(txt($(w, '#etv-app .etv-btn'))), 'unreadable device page: says so and offers ELTA\'s own page');
+  }
+  {
+    const inH = '<header><a href="/">ELTA</a><span class="member">me@example.com</span><a href="/member/logout">登出</a></header>';
+    const w = page('https://eltaott.tv/channel/', inH + channelPage, { storage: { 'etv.channels': chStore } }); await ready(w);
+    key(w, K.U); key(w, K.U); key(w, K.R); key(w, K.OK);
+    const b = $$(w, '#etv-app .etv-btn').filter(n => /登入的裝置/.test(txt(n)))[0];
+    ok(!!b, 'Settings has 登入的裝置 (signed-in devices)');
+    key(w, K.U); key(w, K.U); key(w, K.U);
+    let guard = 0; while (!/登入的裝置/.test(txt($(w, '#etv-app .etv-btn.etv-focus'))) && guard++ < 6) key(w, K.D);
+    key(w, K.OK); ok(w.navs.pop() === '/member/devices_manage', 'it opens the device list');
   }
 
   console.log(failures ? failures + ' FAILED' : 'ALL PASSED');

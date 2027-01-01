@@ -1,5 +1,5 @@
 /*
- * myELTA 3.0.6 (TizenBrew site module for Samsung Tizen TVs)
+ * myELTA 3.0.7 (TizenBrew site module for Samsung Tizen TVs)
  * Unofficial personal viewer. Not made by or affiliated with ELTA.
  *
  * Injected into https://eltaott.tv/ on every page load. It hides ELTA's own
@@ -23,7 +23,7 @@
   'use strict';
   if (window.__eltaTv) { return; }
   try { if (window.self !== window.top) { return; } } catch (e) { return; } // top page only
-  window.__eltaTv = { version: '3.0.6' };
+  window.__eltaTv = { version: '3.0.7' };
 
   var K = {
     LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
@@ -37,6 +37,8 @@
   var PLAY_PATH = /\/channel\/play\/\d+\/\d+/;
   var VOD_PATH = /\/(sports|drama|world)\/play\/\d+\/\d+\/\d+|\/activity_area_[^\/]+\/vod\/[^\/]+\/\d+\/\d+/;
   var LOGIN_PATH = /\/member\/(login|signin)/;
+  // ELTA's device pages: the one it shows at the device limit, and the member-centre list.
+  var DEVICE_PATH = /\/member\/(switch_device|devices_manage|device)/;
   var SPORTS = /體育|MAX|sport/i;
   var CATCHUP_CH = /體育\s*\d+\s*台|體育\s*MAX\s*\d+\s*台/;
   var FOOTBALL = /英超|西甲|德甲|義甲|意甲|法甲|歐冠|歐霸|歐會|蘇超|足總盃|聯賽盃|歐國聯|世界盃|歐青|超級盃|社區盾|荷甲|葡超|UEFA|FIFA/;
@@ -86,6 +88,7 @@
   function isPlayPage() { return PLAY_PATH.test(path()); }
   function isVodPage() { return VOD_PATH.test(path()); }
   function isLoginPage() { return LOGIN_PATH.test(path()); }
+  function isDevicePage() { return DEVICE_PATH.test(path()); }
   function playPathOf(href) { var m = PLAY_PATH.exec(href || ''); return m ? m[0] : null; }
   function go(url) {
     if (typeof window.__etvTestNavigate === 'function') { window.__etvTestNavigate(url); return; } // tests only
@@ -414,6 +417,9 @@
       '.etv-list .etv-item.etv-focus{background:' + VOLT + ';color:#000;}',
       '.etv-list .etv-item.etv-focus i{color:#000;}',
       '.etv-settings h2{font-size:24px;letter-spacing:3px;color:' + VOLT + ';margin:34px 0 12px;font-weight:500;}',
+      '.etv-devices .etv-btn.etv-devbtn{justify-content:flex-start;padding:0 30px;font-size:28px;color:#e6e6e6;border:2px solid #343434;height:72px;}',
+      '.etv-devices .etv-btn.etv-devbtn.etv-focus{color:#000;border-color:' + VOLT + ';}',
+      '.etv-devself{font-size:26px;color:#8a8a8a;height:64px;line-height:64px;padding:0 30px;}',
       '.etv-langs{display:flex;}',
       '.etv-langs .etv-btn{flex:1;}',
       '.etv-langs .etv-btn + .etv-btn{margin-left:18px;}',
@@ -2477,6 +2483,7 @@
       if (!state.account) { state.account = accountName(document); }
       form.appendChild(el('div', 'etv-acct', '✓ ' + T('已登入', 'Signed in')));
       form.appendChild(el('p', 'etv-acctname', state.account ? state.account : T('已用你的 ELTA 帳號登入。', 'Signed in with your ELTA account.')));
+      form.appendChild(formButton(T('登入的裝置', 'Signed-in devices'), function () { go('/member/devices_manage'); }, true));
       var out = logoutLink(document) || state.logoutUrl;
       if (out) {
         var ob = formButton(T('登出', 'Sign out'), function () {
@@ -2772,7 +2779,7 @@
     if (code === K.BACK || code === K.ESC) {
       if (typing) { active.blur(); return true; }
       if (justTyped()) { return true; }
-      if (state.mode === 'team') { showReplays(true); } else if (state.mode === 'account') { leaveAccount(); } else { go(HOME_PATH); }
+      if (state.mode === 'team') { showReplays(true); } else if (state.mode === 'account') { leaveAccount(); } else if (state.mode === 'confirm') { showDevices(1); } else { go(HOME_PATH); }
       return true;
     }
     if (typing && (code === K.LEFT || code === K.RIGHT) && active.value) { return false; }
@@ -2878,6 +2885,154 @@
     return formKey(code, typing, active);  // sign in, My team, "video didn't start"
   }
 
+
+  /* ---------- devices: ELTA's device limit (remove one to sign in) ---------- */
+
+  // ELTA lets only a few devices stay signed in. At the limit it shows a page listing them
+  // (/member/switch_device_list), and the member centre has the same list (/member/devices_manage).
+  // myELTA reads that page, shows the devices as its own buttons, and on the user's pick
+  // presses ELTA's own button for that device. Nothing is removed without two presses of OK.
+
+  var DEV_NAME = /chrome|safari|firefox|edge|opera|samsung|tizen|android|ios|iphone|ipad|mac|windows|linux|tv|app|瀏覽器|電視|手機|平板|電腦/i;
+  var DEV_DATE = /\d{4}[-\/.]\d{1,2}[-\/.]\d{1,2}(\s+\d{1,2}:\d{2}(:\d{2})?)?/;
+  var DEV_BTN = /移除|刪除|登出|剔除|踢|解除|選擇|取代|下線|remove|log ?out|sign ?out|delete|kick/i;
+  var DEV_SELF = /本裝置|本機|目前裝置|目前使用|使用中|this device|current/i;
+  var DEV_CLICK = 'button, a, input[type="button"], input[type="submit"], [role="button"], [onclick]';
+
+  // Shown on ELTA's page? (myELTA hides ELTA's page with visibility, so only display counts.)
+  function visibleNode(n) {
+    if (!n || (state.app && state.app.contains(n))) { return false; }
+    for (var p = n; p && p !== document.body; p = p.parentElement) {
+      if (window.getComputedStyle(p).display === 'none') { return false; }
+    }
+    return true;
+  }
+
+  // One entry per device row on ELTA's page: { label, date, self, btn }.
+  function deviceRows(doc) {
+    var cands = toArray((doc || document).querySelectorAll('tr, li, div, section, article')).filter(function (n) {
+      if (state.app && state.app.contains(n)) { return false; }
+      var t = n.textContent || '';
+      return t.length < 400 && DEV_DATE.test(t) && DEV_NAME.test(t) && n.querySelector(DEV_CLICK);
+    });
+    // Keep the innermost rows only (a list box holds every row; we want each row on its own).
+    var rows = cands.filter(function (n) {
+      return !cands.some(function (m) { return m !== n && n.contains(m); });
+    });
+    return rows.map(function (n) {
+      var btns = toArray(n.querySelectorAll(DEV_CLICK));
+      var btn = btns.filter(function (b) { return DEV_BTN.test(b.textContent || b.value || ''); })[0] || btns[btns.length - 1];
+      var t = trim((n.textContent || '').replace(/\s+/g, ' '));
+      btns.forEach(function (b) { var bt = trim(b.textContent || ''); if (bt) { t = trim(t.replace(bt, '')); } });
+      var dm = DEV_DATE.exec(t);
+      var date = dm ? dm[0] : '';
+      var label = trim(t.replace(date, '').replace(/[|｜:：]+/g, ' ').replace(/\s+/g, ' '));
+      return { label: label.slice(0, 48), date: date, self: DEV_SELF.test(t) && !DEV_BTN.test(btn ? (btn.textContent || btn.value || '') : ''), btn: btn };
+    }).filter(function (r) { return r.btn; });
+  }
+
+  function showDevices(tries) {
+    state.mode = 'devices';
+    stopPlayback();
+    var atLimit = /switch_device/.test(path());
+    var rows = deviceRows(document);
+    if (!rows.length && (tries || 0) < 6) {   // ELTA may draw the list a moment after the page loads
+      if (!tries) { drawDevices([], atLimit, 'reading'); }
+      setTimeout(function () { if (state.mode === 'devices') { showDevices((tries || 0) + 1); } }, window.__etvTestShort ? 20 : 500);
+      return;
+    }
+    drawDevices(rows, atLimit, rows.length ? null : 'none');
+  }
+
+  function drawDevices(rows, atLimit, how) {
+    var app = makeApp('solid');
+    topBar(app, 'account', -1);
+    var form = el('div', 'etv-form etv-settings etv-devices');
+    form.appendChild(el('h1', '', T('登入的裝置', 'Signed-in devices')));
+    form.appendChild(el('p', '', atLimit
+      ? T('ELTA 的裝置數已滿。選一台移除，這台電視就能登入。', 'ELTA\'s device limit is full. Pick one to remove so this TV can sign in.')
+      : T('這些裝置用你的 ELTA 帳號登入中。移除後，那台要重新登入。', 'These devices are signed in with your ELTA account. A removed device has to sign in again.')));
+    if (how === 'reading') {
+      form.appendChild(el('div', 'etv-acct', T('讀取中…', 'Reading…')));
+    } else if (how === 'none') {
+      form.appendChild(el('div', 'etv-acct etv-acct-unsure', T('看不懂 ELTA 的裝置頁', 'Couldn\'t read ELTA\'s device page')));
+      form.appendChild(formButton(T('改用 ELTA 原網頁（Back 回來）', 'Use ELTA\'s own page (Back returns)'), showPage));
+    }
+    rows.forEach(function (r) {
+      var text = r.label + (r.date ? '  ·  ' + r.date : '');
+      if (r.self) {
+        form.appendChild(el('div', 'etv-devself', text + T('（這台）', ' (this one)')));
+        return;
+      }
+      var b = formButton(text, function () {
+        if (!b.__armed) {
+          toArray(form.querySelectorAll('.etv-btn')).forEach(function (o) { if (o.__armed) { o.__armed = false; o.textContent = o.__text; } });
+          b.__armed = true; b.textContent = T('再按一次 OK 移除 ', 'Press OK again to remove ') + r.label; return;
+        }
+        removeDevice(r, text);
+      }, true);
+      b.__text = text;
+      b.className += ' etv-devbtn';
+      form.appendChild(b);
+    });
+    var msg = el('div', 'etv-msg', '');
+    msg.id = 'etv-devmsg';
+    form.appendChild(msg);
+    app.appendChild(form);
+    footer(app, [['OK', T('選擇', 'Select')], ['Back', T('直播', 'LIVE')]]);
+    var first = appTargets()[0];
+    if (first) { focusApp(first); }
+  }
+
+  // Press ELTA's own button for that device. If ELTA then asks to confirm in its own box,
+  // show its words and let OK press its confirm button (a browser confirm box shows by itself).
+  function removeDevice(r, text) {
+    var msg = document.getElementById('etv-devmsg');
+    if (msg) { msg.textContent = T('移除中…', 'Removing…'); }
+    var before = path();
+    var CONFIRM = /^(確定|確認|是|OK|Yes|移除|刪除)$/i;
+    var confirmLike = function () {
+      return toArray(document.querySelectorAll(DEV_CLICK)).filter(function (n) {
+        return visibleNode(n) && CONFIRM.test(trim(n.textContent || n.value || ''));
+      });
+    };
+    var shownBefore = confirmLike();
+    try { r.btn.click(); } catch (e) { /* ignore */ }
+    setTimeout(function () {
+      if (path() !== before || state.mode !== 'devices') { return; }   // ELTA moved on (it signs in)
+      // ELTA's own confirm box: a confirm button that wasn't showing before the press.
+      var ok = confirmLike().filter(function (n) { return n !== r.btn && shownBefore.indexOf(n) === -1; })[0];
+      if (ok) { askEltaConfirm(ok, text); return; }
+      var left = deviceRows(document).filter(function (x) { return x.label === r.label && x.date === r.date; });
+      if (!left.length) { toast(T('已移除：', 'Removed: ') + text, 3500); }
+      showDevices(1);
+    }, window.__etvTestShort ? 30 : 900);
+  }
+
+  function askEltaConfirm(ok, text) {
+    var box = ok.closest('[role="dialog"], .modal, .swal2-popup, .dialog, .popup') || ok.parentElement;
+    var said = '';
+    if (box) {   // ELTA's words, without its buttons
+      var copy = box.cloneNode(true);
+      toArray(copy.querySelectorAll(DEV_CLICK)).forEach(function (b) { b.parentNode.removeChild(b); });
+      said = trim((copy.textContent || '').replace(/\s+/g, ' '));
+    }
+    var app = makeApp('solid');
+    topBar(app, 'account', -1);
+    var form = el('div', 'etv-form etv-settings');
+    form.appendChild(el('h1', '', T('ELTA 問你', 'ELTA asks')));
+    form.appendChild(el('p', '', said.slice(0, 160) || text));
+    form.appendChild(formButton(T('確定移除', 'Yes, remove'), function () {
+      try { ok.click(); } catch (e) { /* ignore */ }
+      setTimeout(function () { if (state.mode === 'devices' || state.mode === 'confirm') { showDevices(1); } }, window.__etvTestShort ? 30 : 900);
+    }));
+    form.appendChild(formButton(T('取消', 'Cancel'), function () { showDevices(1); }, true));
+    app.appendChild(form);
+    footer(app, [['OK', T('選擇', 'Select')], ['Back', T('取消', 'Cancel')]]);
+    state.mode = 'confirm';
+    focusApp(appTargets()[0]);
+  }
+
   /* ---------- start ---------- */
 
   function route() {
@@ -2886,6 +3041,7 @@
     if (isPlayPage()) { showPlayer(false); }
     else if (isVodPage()) { showPlayer(true); }
     else if (isLoginPage()) { showSignin(); }
+    else if (isDevicePage()) { showDevices(); }
     else if (/replays/.test(window.location.hash || '')) { showReplays(); }
     else { showHome(); }
     refreshChannels(function () { if (state.mode === 'home') { showHome(true); } });

@@ -1,4 +1,4 @@
-# myELTA 3.0.5 (Samsung TV, TizenBrew module)
+# myELTA 3.0.7 (Samsung TV, TizenBrew module)
 
 > myELTA is an unofficial personal viewer. It is not made by or affiliated with
 > ELTA (愛爾達), uses no ELTA logos, and needs your own ELTA subscription.
@@ -136,11 +136,17 @@ field, or Back to just close it.
 
 ## Updating
 
-From 3.0.3 or 3.0.4 to 3.0.5 (same steps for any version): replace `package.json`, `dist/userScript.js`, the
+To update to 3.0.7 (same steps for any version): replace `package.json`, `dist/userScript.js`, the
 `build-v3/` files, `tests/` and this guide, commit, then
-`git tag 3.0.5 && git push && git push origin 3.0.5`, and change the module in TizenBrew to
-`gh/williamtwlincreate-dot/myElta@3.0.5`. Set it as auto-launch again afterwards
+`git tag 3.0.7 && git push && git push origin 3.0.7`, and change the module in TizenBrew to
+`gh/williamtwlincreate-dot/myElta@3.0.7`. Set it as auto-launch again afterwards
 (gear > 自動啟動設定).
+
+3.0.7 adds 登入的裝置 (signed-in devices): when ELTA's device limit is full after signing in, myELTA lists
+the signed-in devices; pick one with the arrows and press OK twice to remove it with ELTA's own button (if ELTA
+asks to confirm, myELTA shows its words first). The same list is in Settings. Nothing is removed without your two OKs.
+
+3.0.6 shows both versions in Settings (the app shell and this module).
 
 3.0.5 changes the font (Saira Condensed medium with Noto Sans TC for Chinese, nothing bold),
 draws the header logo from the app icon, stacks home over away on match cards (and in the big

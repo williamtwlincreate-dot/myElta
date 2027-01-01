@@ -1,5 +1,5 @@
 /*
- * myELTA 3.0.6 (TizenBrew site module for Samsung Tizen TVs)
+ * myELTA 3.0.7 (TizenBrew site module for Samsung Tizen TVs)
  * Unofficial personal viewer. Not made by or affiliated with ELTA.
  *
  * Injected into https://eltaott.tv/ on every page load. It hides ELTA's own
@@ -23,7 +23,7 @@
   'use strict';
   if (window.__eltaTv) { return; }
   try { if (window.self !== window.top) { return; } } catch (e) { return; } // top page only
-  window.__eltaTv = { version: '3.0.6' };
+  window.__eltaTv = { version: '3.0.7' };
 
   var K = {
     LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
@@ -37,6 +37,8 @@
   var PLAY_PATH = /\/channel\/play\/\d+\/\d+/;
   var VOD_PATH = /\/(sports|drama|world)\/play\/\d+\/\d+\/\d+|\/activity_area_[^\/]+\/vod\/[^\/]+\/\d+\/\d+/;
   var LOGIN_PATH = /\/member\/(login|signin)/;
+  // ELTA's device pages: the one it shows at the device limit, and the member-centre list.
+  var DEVICE_PATH = /\/member\/(switch_device|devices_manage|device)/;
   var SPORTS = /體育|MAX|sport/i;
   var CATCHUP_CH = /體育\s*\d+\s*台|體育\s*MAX\s*\d+\s*台/;
   var FOOTBALL = /英超|西甲|德甲|義甲|意甲|法甲|歐冠|歐霸|歐會|蘇超|足總盃|聯賽盃|歐國聯|世界盃|歐青|超級盃|社區盾|荷甲|葡超|UEFA|FIFA/;
@@ -86,6 +88,7 @@
   function isPlayPage() { return PLAY_PATH.test(path()); }
   function isVodPage() { return VOD_PATH.test(path()); }
   function isLoginPage() { return LOGIN_PATH.test(path()); }
+  function isDevicePage() { return DEVICE_PATH.test(path()); }
   function playPathOf(href) { var m = PLAY_PATH.exec(href || ''); return m ? m[0] : null; }
   function go(url) {
     if (typeof window.__etvTestNavigate === 'function') { window.__etvTestNavigate(url); return; } // tests only
